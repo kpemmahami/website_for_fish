@@ -72,6 +72,12 @@ Phase 2N is included in the combined program. See the [supplementary traceabilit
 
 ## Combined release checkpoint
 
+### Super Admin account lifecycle
+
+- [ ] Verify the Platform Owner's User Account Management pages on the original site. Check pending, active, deactivated and rejected accounts, account details, and activity history. Confirm an ordinary account cannot use the management routes.
+- [ ] Approve or reject an isolated pending farmer. Deactivate and reactivate an isolated account and confirm an old session stays revoked. Confirm existing institution and farm roles still govern access.
+- [ ] With an approved institution test account that has a previously verified phone and needs first-time setup, independently verify its saved email, send a setup link, and check delivery, one-time redemption and the MFA challenge on subsequent sign-in. Confirm the action rejects accounts without an already verified phone.
+
 The `0047_sms_deliveries` to `0048_farm_staff_members` upgrade passed on populated disposable PostgreSQL and committed in production. Release `7f3dd79` went live on both Render services. The public API reported readiness and published the staff roster route, and the frontend served the deposit comparison. The operator confirmed hosted sign-in, SMS verification, password reset and the Android capture, offline queue and sync tests.
 
 On 1 December 2026, the public Render frontend, backend `/health`, and backend `/ready` returned HTTP 200. The health request succeeded on retry after an initial timeout. Hosted migration confirmation and signed-in acceptance remain open. An isolated SQLite instance migrated to `0048_farm_staff_members` passed HTTP registration, signed-in farm creation, and staff roster access with fictional data. All 95 backend tests passed on isolated SQLite and disposable PostgreSQL. All eight web tests and ten Flutter tests passed. Flutter analysis found no issues. The standard frontend build passed without the bundle-size warning, and Edge rendered its sign-in controls.

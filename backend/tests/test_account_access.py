@@ -62,6 +62,74 @@ def admin_headers():
     return login('admin', ADMIN_EMAIL)
 
 
+def test_owner_account_lifecycle_revokes_sessions_and_audits():
+    owner = admin_headers()
+    email = 'lifecycle-farmer@example.com'
+    with SessionLocal.begin() as db:
+        account = new_user(Register(**credentials(email)), 'pending_farmer')
+        db.add(account)
+        db.flush()
+        account_id = account.id
+    base = f'/admin/accounts/{account_id}'
+    assert client.get('/admin/accounts', headers=login('farmer', email)).status_code == 403
+    for action in ('approve', 'deactivate', 'reactivate'):
+        if action == 'deactivate':
+            old_session = login('farmer', email)
+        result = client.post(f'{base}/access', headers=owner, json={'action': action, 'reason': 'Test review'})
+        assert result.status_code == 200, result.text
+        if action == 'deactivate':
+            assert client.get('/auth/me', headers=old_session).status_code == 401
+            assert client.post('/auth/farmer/login', json={'email': email, 'password': PASSWORD}).status_code == 401
+    assert client.get('/auth/me', headers=old_session).status_code == 401
+    assert client.get('/auth/me', headers=login('farmer', email)).status_code == 200
+    history = client.get(f'{base}/activity', headers=owner).json()['items']
+    assert [entry['action'] for entry in history] == ['reactivate', 'deactivate', 'approve']
+
+
+def test_verified_email_setup_retains_institution_mfa(monkeypatch):
+    from datetime import datetime, timezone
+    from urllib.parse import parse_qs
+    from app import password_recovery
+    from app.lending import Institution, InstitutionMember
+
+    owner = admin_headers()
+    email = 'verified-setup-institution@example.com'
+    with SessionLocal.begin() as db:
+        account = new_user(Register(**credentials(email)), 'institution')
+        account.initial_password_required = True
+        account.phone_number = next_test_phone()
+        db.add(account)
+        db.flush()
+        institution = Institution(name='Verified Setup Institution', institution_type='bank',
+                                  registration_number='TEST-VERIFIED-SETUP', owner_user_id=account.id, status='verified')
+        db.add(institution)
+        db.flush()
+        db.add(InstitutionMember(institution_id=institution.id, user_id=account.id, role='owner'))
+        account_id = account.id
+    path = f'/admin/accounts/{account_id}/verified-setup'
+    request = {'reason': 'Independently checked institutional address', 'independently_verified_email': True}
+    assert client.post(path, json=request, headers=owner).status_code == 409
+    with SessionLocal.begin() as db:
+        db.get(User, account_id).phone_verified_at = datetime.now(timezone.utc)
+    deliveries = []
+    monkeypatch.setattr(password_recovery, 'recovery_mail_settings', lambda: ('test', 'test@example.com', 'https://example.com'))
+    monkeypatch.setattr(password_recovery, 'send_account_email', lambda *args: deliveries.append(args) or True)
+    sent = client.post(path, json=request, headers=owner)
+    assert sent.status_code == 202, sent.text
+    assert deliveries[0][1] == email
+    token = parse_qs(deliveries[0][-1])['password-reset'][0]
+    assert token not in sent.text
+    assert client.get('/auth/me', headers={'Authorization': f'Bearer {token}'}).status_code == 401
+    reset_path = '/auth/password-recovery/reset'
+    reset = {'token': token, 'password': 'Long replacement setup password'}
+    assert client.post(reset_path, json=reset).status_code == 200
+    assert client.post(reset_path, json=reset).status_code == 400
+    result = client.post('/auth/institution/login', json={'email': email, 'password': reset['password']})
+    assert result.status_code == 200, result.text
+    assert 'institution_mfa_token' in result.json()
+    assert 'access_token' not in result.json()
+
+
 def register_institution(email, institution):
     response = client.post('/finance/admin/institutions', headers=admin_headers(), json={
         **credentials(email), 'phone_number': next_test_phone(), 'institution': institution,

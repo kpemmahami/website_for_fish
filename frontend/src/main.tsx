@@ -23,6 +23,7 @@ import {ProductionIntelligence} from './productionIntelligence';
 import {LoanAppraisalReport} from './loanAppraisalReport';
 import {InstitutionStaff} from './institutionStaff';
 import {AdministratorDirectory} from './administratorDirectory';
+import {AccountLifecycle} from './accountLifecycle';
 import {AdministratorAuthenticator} from './administratorAuthenticator';
 import {FarmerApprovals} from './farmerApprovals';
 import {FarmStaffAccess, type AssignedUnit} from './farmStaffAccess';
@@ -2171,12 +2172,13 @@ function App(){
   </details>}
  </>}
  {page==='admin'&&user?.is_platform_admin&&<>
- {adminView&&<a className="outline" href={adminView.startsWith('institutions/')?'#admin/institutions':adminView.startsWith('farmers/')?'#admin/farmers':'#admin'}>Back</a>}
+ {adminView&&<a className="outline" href={adminView.startsWith('institutions/')?'#admin/institutions':adminView.startsWith('farmers/')?'#admin/farmers':adminView.startsWith('accounts/')?'#admin/accounts':'#admin'}>Back</a>}
  {!adminView&&<>
   <section className="panel"><h2>Platform management</h2><div className="farmactions">
    <a className="outline" href="#admin/farmers">Farmer and processor management</a>
    <a className="outline" href="#admin/institutions">Financial institution management</a>
    {user.is_platform_owner&&<a className="outline" href="#admin/administrators">Administrators</a>}
+   {user.is_platform_owner&&<a className="outline" href="#admin/accounts">User account management</a>}
    {user.is_platform_owner&&<a className="outline" href="#admin/administrators/pending">Pending administrator activation</a>}
    {user.is_platform_owner&&<a className="outline" href="#admin/sms">SMS Management</a>}
    <a className="outline" href="#admin/security">Account security</a>
@@ -2189,6 +2191,8 @@ function App(){
  </>}
  {(adminView==='sms'||adminView.startsWith('sms/'))&&user.is_platform_owner&&
    <SmsManagement key={adminView} view={adminView.slice(4)} api={json}/>}
+ {(adminView==='accounts'||adminView.startsWith('accounts/'))&&user.is_platform_owner&&
+   <AccountLifecycle key={adminView} view={adminView.slice(9)} api={json}/>}
  {adminView==='security'&&<section className="panel">
    {phoneVerification}
    <AdministratorAuthenticator phone={user.phone_number??null} enrolled={Boolean(user.authenticator_enrolled)}

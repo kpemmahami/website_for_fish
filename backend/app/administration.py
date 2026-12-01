@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, ConfigDict, EmailStr, StringConstraints
-from sqlalchemy import DateTime, ForeignKey, String, func, or_, select, update
+from sqlalchemy import DateTime, ForeignKey, String, and_, case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -68,6 +68,88 @@ def require_platform_owner(user: User, db: Session) -> None:
         raise HTTPException(403, 'Platform owner access required')
 
 
+ORDINARY_ACCOUNT_TYPES = ('farmer', 'pending_farmer', 'rejected_farmer', 'institution', 'farm_staff', 'legacy')
+
+
+def ordinary_account_status():
+    return case(
+        (User.is_suspended.is_(True), 'deactivated'),
+        (User.account_type == 'rejected_farmer', 'rejected'),
+        (or_(User.account_type == 'pending_farmer', User.initial_password_required.is_(True)), 'pending'),
+        else_='active',
+    )
+
+
+@app.get('/admin/accounts', tags=['Platform administration'])
+def list_accounts(user: CurrentUser, db: Db, status: Literal['all', 'pending', 'active', 'deactivated', 'rejected'] = 'all',
+                  search: str = Query('', max_length=255), offset: int = Query(0, ge=0)):
+    require_platform_owner(user, db)
+    current = ordinary_account_status()
+    query = select(
+        User.id, User.full_name, User.email, User.account_type, User.created_at,
+        current.label('status'), User.phone_verified_at.is_not(None).label('has_verified_phone'),
+    ).where(User.account_type.in_(ORDINARY_ACCOUNT_TYPES))
+    if status != 'all':
+        query = query.where(current == status)
+    if term := search.strip().lower():
+        query = query.where(or_(func.lower(User.full_name).contains(term, autoescape=True),
+                                func.lower(User.email).contains(term, autoescape=True)))
+    rows = db.execute(query.order_by(User.created_at.desc(), User.id.desc()).offset(offset).limit(51)).all()
+    return {'items': [dict(row._mapping) for row in rows[:50]], 'has_more': len(rows) > 50}
+
+
+class OrdinaryAccountChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    action: Literal['approve', 'reject', 'deactivate', 'reactivate']
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+@app.get('/admin/accounts/{account_id}', tags=['Platform administration'])
+def ordinary_account_details(account_id: int, user: CurrentUser, db: Db):
+    require_platform_owner(user, db)
+    row = db.execute(select(User.id, User.full_name, User.email, User.account_type, User.created_at,
+        ordinary_account_status().label('status'), User.initial_password_required,
+        User.phone_verified_at.is_not(None).label('has_verified_phone'),
+    ).where(User.id == account_id, User.account_type.in_(ORDINARY_ACCOUNT_TYPES))).one_or_none()
+    if row is None:
+        raise HTTPException(404, 'Account not found')
+    return dict(row._mapping)
+
+
+@app.post('/admin/accounts/{account_id}/access', tags=['Platform administration'])
+def change_ordinary_account(account_id: int, data: OrdinaryAccountChange, user: CurrentUser, db: Db):
+    require_platform_owner(user, db)
+    pending_farmer = and_(User.account_type == 'pending_farmer', User.is_suspended.is_(False))
+    allowed, changes = {
+        'approve': (pending_farmer, {'account_type': 'farmer'}),
+        'reject': (pending_farmer, {'account_type': 'rejected_farmer'}),
+        'deactivate': (ordinary_account_status().in_(('pending', 'active')), {'is_suspended': True}),
+        'reactivate': (User.is_suspended.is_(True), {'is_suspended': False}),
+    }[data.action]
+    result = db.execute(update(User).where(User.id == account_id, User.account_type.in_(ORDINARY_ACCOUNT_TYPES), allowed)
+                        .values(**changes, session_generation=uuid4().hex, recovery_requested_at=None))
+    if result.rowcount != 1:
+        raise HTTPException(409, 'This account cannot make that transition. Refresh and try again.')
+    entity = 'farmer_account' if data.action == 'approve' else 'ordinary_account'
+    audit(db, user, data.action, entity, account_id, json.dumps({'reason': data.reason}))
+    db.commit()
+    return {'message': 'Account access updated.'}
+
+
+@app.get('/admin/accounts/{account_id}/activity', tags=['Platform administration'])
+def ordinary_account_activity(account_id: int, user: CurrentUser, db: Db, offset: int = Query(0, ge=0)):
+    require_platform_owner(user, db)
+    account = db.get(User, account_id)
+    if account is None or account.account_type not in ORDINARY_ACCOUNT_TYPES:
+        raise HTTPException(404, 'Account not found')
+    rows = db.execute(select(AuditLog, User.full_name).join(User, User.id == AuditLog.actor_id).where(
+        AuditLog.entity_type.in_(('ordinary_account', 'farmer_account')), AuditLog.entity_id == account_id,
+    ).order_by(AuditLog.id.desc()).offset(offset).limit(51)).all()
+    return {'items': [{'id': event.id, 'actor_name': actor, 'action': event.action,
+                       'reason': json.loads(event.details).get('reason'), 'created_at': event.created_at}
+                      for event, actor in rows[:50]], 'has_more': len(rows) > 50}
+
+
 @app.get('/admin/farmers/pending', tags=['Platform administration'])
 def pending_farmers(user: CurrentUser, db: Db, offset: int = Query(0, ge=0),
                     search: str = Query('', max_length=255)):
@@ -96,7 +178,7 @@ def approved_farmers(user: CurrentUser, db: Db, offset: int = Query(0, ge=0)):
 @app.post('/admin/farmers/{farmer_id}/approve', tags=['Platform administration'])
 def approve_farmer(farmer_id: int, user: CurrentUser, db: Db):
     require_platform_admin(user)
-    result = db.execute(update(User).where(User.id == farmer_id, User.account_type == 'pending_farmer')
+    result = db.execute(update(User).where(User.id == farmer_id, User.account_type == 'pending_farmer', User.is_suspended.is_(False))
                         .values(account_type='farmer'))
     if result.rowcount != 1:
         raise HTTPException(404, 'Pending farmer account not found')
