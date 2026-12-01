@@ -416,7 +416,7 @@ function App(){
    const method=init.method??'GET';
    let response:Response;
    try{
-     response=await fetch(resolveApiBase(import.meta.env.VITE_API_BASE_URL)+path,{...init,headers:{...(init.body?{'Content-Type':'application/json'}:{}),...(token?{Authorization:'Bearer '+token}:{}),...init.headers}});
+     response=await fetch(resolveApiBase(import.meta.env.VITE_API_BASE_URL)+path,{...init,credentials:'omit',headers:{...(init.body?{'Content-Type':'application/json'}:{}),...(token?{Authorization:'Bearer '+token}:{}),...init.headers}});
    }catch{
      throw new UserFacingError(friendlyApiError(path,method,0,null),0);
    }

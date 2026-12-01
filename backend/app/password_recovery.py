@@ -5,15 +5,16 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Literal
-from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode
+from urllib.request import Request as MailRequest, urlopen
 
 import jwt
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import or_, select, update
 
 from .development import DEVELOPMENT_ACCOUNTS, enabled, seeded_account
+from .frontend_origins import configured_origins, exact_origin
 from .main import DATABASE_URL, SECRET_KEY, Db, User, app, audit, password_binding, password_hash
 
 log = logging.getLogger(__name__)
@@ -32,18 +33,18 @@ class RecoveryReset(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
-def recovery_mail_settings():
+def recovery_mail_settings(request_origin: str | None = None):
     key = os.getenv('AQUAFARM_RECOVERY_RESEND_API_KEY')
     sender = os.getenv('AQUAFARM_RECOVERY_FROM')
-    try:
-        origin = urlsplit(os.getenv('AQUAFARM_RECOVERY_ORIGIN', ''))
-    except ValueError:
+    origin = exact_origin(os.getenv('AQUAFARM_RECOVERY_ORIGIN', '').strip(), https_only=True)
+    if not key or not sender or origin is None:
         return None
-    if not key or not sender or origin.scheme != 'https' or not origin.hostname:
+    trusted = configured_origins(os.getenv('CORS_ALLOWED_ORIGINS', ''))
+    if os.getenv('RENDER', '').lower() == 'true' and origin not in trusted:
         return None
-    if origin.username or origin.password or origin.query or origin.fragment or origin.path not in ('', '/'):
-        return None
-    return key, sender, f'{origin.scheme}://{origin.netloc}'
+    if request_origin and request_origin.startswith('https://') and request_origin in trusted:
+        origin = request_origin
+    return key, sender, origin
 
 
 def send_recovery_email(settings, email: str, token: str, portal: str) -> None:
@@ -54,7 +55,7 @@ def send_recovery_email(settings, email: str, token: str, portal: str) -> None:
 
 def send_account_email(settings, email: str, subject: str, instruction: str, fragment: str) -> bool:
     key, sender, origin = settings
-    request = Request('https://api.resend.com/emails', method='POST', headers={
+    request = MailRequest('https://api.resend.com/emails', method='POST', headers={
         'Authorization': f'Bearer {key}', 'Content-Type': 'application/json',
         'User-Agent': 'AquaFarm-Password-Recovery/1.0',
     }, data=json.dumps({
@@ -74,8 +75,8 @@ def send_account_email(settings, email: str, subject: str, instruction: str, fra
 
 
 @app.post('/auth/password-recovery/request', status_code=202)
-def request_recovery(data: RecoveryRequest, db: Db, background: BackgroundTasks):
-    settings = recovery_mail_settings()
+def request_recovery(data: RecoveryRequest, db: Db, background: BackgroundTasks, request: Request):
+    settings = recovery_mail_settings(request.headers.get('origin'))
     if settings is None:
         raise HTTPException(503, 'Password recovery email is unavailable. Contact support.')
     email = str(data.email).lower()

@@ -25,6 +25,7 @@ else:
     os.close(fd)
     os.environ['DATABASE_URL'] = f'sqlite:///{path}'
 os.environ['SECRET_KEY'] = 'test-secret-key-that-is-at-least-32-characters'
+os.environ['CORS_ALLOWED_ORIGINS'] = 'https://aquafarmgh.onrender.com,https://aquafarm-ghana-frontend.onrender.com'
 os.environ['AQUAFARM_DAILY_RECORD_REMINDERS_ENABLED'] = 'false'
 from fastapi.testclient import TestClient
 from alembic.config import Config

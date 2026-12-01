@@ -17,7 +17,16 @@ def test_password_recovery(portal, monkeypatch):
     request_path = '/auth/password-recovery/request'
     reset_path = '/auth/password-recovery/reset'
     deliveries = []
-    monkeypatch.setattr(password_recovery, 'recovery_mail_settings', lambda: ('smtp.invalid', 'test@example.com', 'https://example.com'))
+    primary = 'https://aquafarmgh.onrender.com'
+    fallback = 'https://aquafarm-ghana-frontend.onrender.com'
+    request_origin, expected_origin = {
+        'farmer': (primary, primary), 'institution': (fallback, fallback),
+        'admin': ('https://aquafarmgh.onrender.com.example.invalid', primary),
+    }[portal]
+    monkeypatch.setenv('CORS_ALLOWED_ORIGINS', f'{primary},{fallback}')
+    monkeypatch.setenv('AQUAFARM_RECOVERY_ORIGIN', primary)
+    monkeypatch.setenv('AQUAFARM_RECOVERY_RESEND_API_KEY', 'test-key')
+    monkeypatch.setenv('AQUAFARM_RECOVERY_FROM', 'test@example.com')
     monkeypatch.setattr(password_recovery, 'send_recovery_email', lambda *args: deliveries.append(args))
     with SessionLocal.begin() as db:
         user = new_user(Register(full_name='Recovery Test', email=email, password=old_password), portal)
@@ -35,11 +44,12 @@ def test_password_recovery(portal, monkeypatch):
     legacy_headers = {'Authorization': f'Bearer {legacy}'}
     assert client.get('/auth/me', headers=legacy_headers).status_code == 200
     request = {'email': email, 'portal': portal}
-    response = client.post(request_path, json=request)
+    response = client.post(request_path, json=request, headers={'Origin': request_origin})
     assert response.status_code == 202
     assert client.post(request_path, json={**request, 'email': 'unknown@example.com'}).json() == response.json()
     assert client.post(request_path, json=request).json() == response.json()
     assert len(deliveries) == 1
+    assert deliveries[0][0][2] == expected_origin
     token = deliveries[0][2]
     assert token not in response.text
     assert client.get('/auth/me', headers={'Authorization': f'Bearer {token}'}).status_code == 401
@@ -52,3 +62,15 @@ def test_password_recovery(portal, monkeypatch):
     assert client.get('/auth/me', headers={'Authorization': f'Bearer {session}'}).status_code == 401
     assert client.post(login_path, json={'email': email, 'password': old_password}).status_code == 401
     assert client.post(login_path, json={'email': email, 'password': new_password}).status_code == 200
+
+
+def test_recovery_uses_canonical_origin_for_native_requests(monkeypatch):
+    primary = 'https://aquafarmgh.onrender.com'
+    monkeypatch.setenv('RENDER', 'true')
+    monkeypatch.setenv('CORS_ALLOWED_ORIGINS', primary)
+    monkeypatch.setenv('AQUAFARM_RECOVERY_ORIGIN', primary)
+    monkeypatch.setenv('AQUAFARM_RECOVERY_RESEND_API_KEY', 'test-key')
+    monkeypatch.setenv('AQUAFARM_RECOVERY_FROM', 'test@example.com')
+    assert password_recovery.recovery_mail_settings()[2] == primary
+    monkeypatch.setenv('AQUAFARM_RECOVERY_ORIGIN', 'https://untrusted.example')
+    assert password_recovery.recovery_mail_settings() is None

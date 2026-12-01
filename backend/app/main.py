@@ -7,7 +7,6 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
 
 import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -799,24 +798,16 @@ from . import processing
 
 
 def configure_cors(api: FastAPI, configured: str) -> None:
-    origins = []
-    for raw in configured.split(','):
-        origin = raw.strip().rstrip('/')
-        if not origin:
-            continue
-        parsed = urlsplit(origin)
-        if (parsed.scheme not in ('https', 'http') or not parsed.hostname or parsed.username
-            or parsed.password or parsed.path or parsed.query or parsed.fragment or '*' in origin):
-            raise RuntimeError('CORS_ALLOWED_ORIGINS must contain exact HTTP(S) origins.')
-        origins.append(origin)
+    from .frontend_origins import configured_origins
+
+    origins = configured_origins(configured)
     if origins:
-        api.add_middleware(CORSMiddleware, allow_origins=origins,
+        api.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False,
                            allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'],
                            allow_headers=['Authorization', 'Content-Type'],
                            expose_headers=['X-Request-ID', 'Content-Disposition'])
 
 
-DEPLOYED_FRONTEND_ORIGIN = 'https://aquafarm-ghana-frontend.onrender.com'
 LOCAL_VITE_ORIGINS = tuple(
     f'http://{host}:{port}'
     for host in ('localhost', '127.0.0.1')
@@ -824,8 +815,7 @@ LOCAL_VITE_ORIGINS = tuple(
 )
 
 # Register last so preflights are handled before diagnostics and routing.
-allowed_origins = [DEPLOYED_FRONTEND_ORIGIN]
+allowed_origins = [os.getenv('CORS_ALLOWED_ORIGINS', '')]
 if os.getenv('RENDER', '').lower() != 'true':
     allowed_origins.extend(LOCAL_VITE_ORIGINS)
-allowed_origins.append(os.getenv('CORS_ALLOWED_ORIGINS', ''))
 configure_cors(app, ','.join(allowed_origins))

@@ -1,4 +1,5 @@
 import os
+import pytest
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -129,8 +130,8 @@ def test_readiness_verifies_registration_schema_without_exposing_details(monkeyp
         assert 'reason=database_network_unreachable' in caplog.text
         assert 'private URI' not in caplog.text
 
-def test_deployed_frontend_preflight_on_actual_application():
-    origin = 'https://aquafarm-ghana-frontend.onrender.com'
+@pytest.mark.parametrize('origin', ['https://aquafarmgh.onrender.com', 'https://aquafarm-ghana-frontend.onrender.com'])
+def test_deployed_frontend_preflight_on_actual_application(origin):
     headers = {'Origin': origin, 'Access-Control-Request-Method': 'POST',
                'Access-Control-Request-Headers': 'content-type,authorization'}
     preflight = client.options(PATH, headers=headers)
@@ -142,12 +143,23 @@ def test_deployed_frontend_preflight_on_actual_application():
     }
     assert 'access-control-allow-credentials' not in preflight.headers
     assert 'x-request-id' not in preflight.headers
+    unauthorized = client.get('/auth/me', headers={'Origin': origin})
+    assert unauthorized.status_code == 401
+    assert unauthorized.headers['Access-Control-Allow-Origin'] == origin
+    assert 'set-cookie' not in unauthorized.headers
     denied = client.options(PATH, headers={**headers, 'Origin': origin + '.example.invalid'})
     assert denied.status_code == 400
     assert 'access-control-allow-origin' not in denied.headers
     if os.getenv('RENDER', '').lower() != 'true':
         local = client.options(PATH, headers={**headers, 'Origin': 'http://localhost:5173'})
         assert local.headers['Access-Control-Allow-Origin'] == 'http://localhost:5173'
+
+
+@pytest.mark.parametrize('origin', ['*', 'https://*.onrender.com', 'https://site.test/path',
+                                    'https://user@site.test', 'https://site.test:99999'])
+def test_cors_rejects_non_origin_settings(origin):
+    with pytest.raises(RuntimeError, match='exact HTTP'):
+        configure_cors(FastAPI(), origin)
 
 
 def test_local_signup_can_open_workspace_without_approval(monkeypatch):
@@ -166,5 +178,9 @@ def test_local_signup_can_open_workspace_without_approval(monkeypatch):
     assert result.json()['account_type'] == 'farmer'
     sign_in = client.post('/auth/login', json={'email': payload['email'], 'password': PASSWORD})
     assert sign_in.status_code == 200, sign_in.text
-    headers = {'Authorization': f"Bearer {sign_in.json()['access_token']}"}
-    assert client.get('/farms', headers=headers).status_code == 200
+    for origin in ('https://aquafarmgh.onrender.com', 'https://aquafarm-ghana-frontend.onrender.com'):
+        headers = {'Origin': origin, 'Authorization': f"Bearer {sign_in.json()['access_token']}"}
+        farms = client.get('/farms', headers=headers)
+        assert farms.status_code == 200
+        assert farms.headers['Access-Control-Allow-Origin'] == origin
+        assert 'set-cookie' not in farms.headers

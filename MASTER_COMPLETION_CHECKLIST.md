@@ -72,6 +72,17 @@ Phase 2N is included in the combined program. See the [supplementary traceabilit
 
 ## Combined release checkpoint
 
+### Dual-origin frontend acceptance
+
+Before deployment approval, both public sites returned HTTP 200 and their bundles referenced the existing backend. Production accepted the fallback origin and rejected the new origin's CORS preflight. The release candidate passed 102 backend tests, 9 web tests and a production frontend build targeting the existing API.
+
+- [x] Configure exact CORS origins through the backend environment. Keep bearer authorization, disable cross-origin credentials and reject wildcard origins.
+- [x] Use the requesting trusted HTTPS frontend for password reset links, with the configured primary origin as the fallback for Android and other requests without a trusted browser origin.
+- [ ] After backend deployment approval, verify both live frontend URLs against the same backend. Confirm an unlisted origin receives no CORS permission and neither authorized origin gets credentialed CORS.
+- [ ] On both sites, sign in as a farmer, institution user, farm staff member and administrator. Confirm access remains scoped by role. Verify real Arkesel OTP and open the password reset links from both sites. Confirm administrator contact email opens the primary site.
+- [ ] On both sites, grant camera, microphone and location permissions, capture evidence and upload it to an isolated test record. Confirm authorized playback and access denial for an unrelated user.
+- [ ] Run an isolated farm and institution collections workflow on the new site and read the same results on the fallback. Confirm both point to the existing backend and production database. See the [Render configuration table](README.md#two-production-frontend-addresses).
+
 The `0047_sms_deliveries` to `0048_farm_staff_members` upgrade passed on populated disposable PostgreSQL and committed in production. Release `7f3dd79` went live on both Render services. The public API reported readiness and published the staff roster route, and the frontend served the deposit comparison. The operator confirmed hosted sign-in, SMS verification, password reset and the Android capture, offline queue and sync tests.
 
 On 1 December 2026, the public Render frontend, backend `/health`, and backend `/ready` returned HTTP 200. The health request succeeded on retry after an initial timeout. Hosted migration confirmation and signed-in acceptance remain open. An isolated SQLite instance migrated to `0048_farm_staff_members` passed HTTP registration, signed-in farm creation, and staff roster access with fictional data. All 95 backend tests passed on isolated SQLite and disposable PostgreSQL. All eight web tests and ten Flutter tests passed. Flutter analysis found no issues. The standard frontend build passed without the bundle-size warning, and Edge rendered its sign-in controls.

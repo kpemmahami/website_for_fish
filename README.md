@@ -65,14 +65,23 @@ URL. Locally, an unset `DATABASE_URL` still selects SQLite. On Render,
 an unset or SQLite URL fails at startup to prevent accidental use of
 an ephemeral database.
 
-For the Render static site, set the build-time variable
-`VITE_API_BASE_URL` to the backend's public HTTPS URL without a trailing
-`/api`. The AquaFarm Render frontend origin is allowed by default. To allow
-additional frontend origins, set `CORS_ALLOWED_ORIGINS` on the backend
-to a comma-separated list of exact origins without paths. Rebuild the static site after setting the variable. If the frontend
-uses a same-origin `/api/*` rewrite or the local Vite proxy, leave the
-frontend variable unset. After deployment, `GET /ready` checks database
-connectivity and the registration tables without writing a record.
+### Two production frontend addresses
+
+Use `aquafarmgh.onrender.com` as the primary frontend and keep `aquafarm-ghana-frontend.onrender.com` available as the fallback. Both connect directly to the same existing backend. Configure the Render service environment as follows.
+
+| Render service | Variable | Value |
+| --- | --- | --- |
+| `aquafarm-ghana-backend` | `CORS_ALLOWED_ORIGINS` | `https://aquafarmgh.onrender.com,https://aquafarm-ghana-frontend.onrender.com` |
+| `aquafarm-ghana-backend` | `AQUAFARM_RECOVERY_ORIGIN` | `https://aquafarmgh.onrender.com` |
+| `aquafarmgh` and `aquafarm-ghana-frontend` | `VITE_API_BASE_URL` | `https://aquafarm-ghana-backend.onrender.com` |
+
+Enter the values as plain strings without quotes. `CORS_ALLOWED_ORIGINS` is a comma-separated list of exact origins with no paths or wildcards. `AQUAFARM_RECOVERY_ORIGIN` is one HTTPS origin and must be in that list on Render. Password reset requests from an allowed HTTPS frontend use that frontend for the link. Native clients and requests without a trusted browser origin use the configured primary origin. Administrator contact email also uses the configured primary origin.
+
+Keep the backend's existing `DATABASE_URL`, `SECRET_KEY`, Resend key and sender (`AQUAFARM_RECOVERY_RESEND_API_KEY`, `AQUAFARM_RECOVERY_FROM`), and Arkesel and OTP settings. The frontend build needs only the public backend URL from the table. For both Vite static sites use root directory `frontend`, build command `npm ci && npm run build`, and publish directory `dist`. Rebuild a static site after changing `VITE_API_BASE_URL`. Leave this variable unset when using the local Vite proxy or a same-origin `/api/*` rewrite.
+
+The web app uses bearer authorization and origin-scoped session storage. Users sign in separately at each address. Cross-origin cookies are disabled, and cookie-based CSRF does not apply to these bearer-authenticated API requests. Recovery links open the selected trusted frontend with the token in the URL fragment. Camera and GPS permissions are also separate for each website and must be granted on the new address when prompted.
+
+Stage the backend variables with **Save only** if deployment approval is pending. Once approved, deploy the backend before directing users to the new frontend. Verify `GET /ready` and both CORS preflights, then complete the dual-origin acceptance checklist. Keep both HTTPS sites available so users can fall back to the original address.
 
 Run migrations explicitly from `backend` in a secure shell configured with
 the target database URL and the deployment signing key. Check the target,
