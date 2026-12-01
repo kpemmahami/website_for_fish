@@ -7,16 +7,52 @@ interface CollectionRow {
   customer_name: string;
   farm_name?: string;
   amount_ghs?: number;
+  reference?: string;
+  deposited_ghs?: number;
   evidence_id?: number | null;
   evidence_media_type?: string | null;
 }
 interface CollectionPage {
+  day?: string;
   items: CollectionRow[];
   has_more: boolean;
   total_ghs?: number;
   count?: number;
+  deposited_ghs?: number;
+  standalone_items?: DepositRow[];
+}
+interface DepositRow {
+  id: number;
+  customer_name: string;
+  reference: string;
+  deposited_ghs: number;
+  evidence_id: number;
+  evidence_media_type?: string | null;
 }
 const currency = new Intl.NumberFormat('en-GH', {style: 'currency', currency: 'GHS'});
+
+export function depositStatementDifference(statement: string, recorded: number): number | null {
+  if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(statement)) return null;
+  return Math.round(Number(statement) * 100) - Math.round(recorded * 100);
+}
+
+function DepositReconciliation({recorded}: {recorded: number}) {
+  const [statement, setStatement] = useState('');
+  const difference = depositStatementDifference(statement, recorded);
+  return <section>
+    <h3>Daily deposit reconciliation</h3>
+    <p>Recorded deposits in your collection scope: {currency.format(recorded)}</p>
+    <label className="field"><span>Statement deposit total (GHS)</span>
+      <input type="text" inputMode="decimal" maxLength={15} value={statement}
+        onChange={event => setStatement(event.target.value)}
+        aria-invalid={statement !== '' && difference === null} aria-describedby="deposit-comparison"/>
+    </label>
+    <p id="deposit-comparison" role="status">{difference === null
+      ? 'Enter the deposit total from an independent statement for the same date and scope.'
+      : difference === 0 ? 'Statement matches recorded deposits.'
+        : `Statement is ${currency.format(Math.abs(difference) / 100)} ${difference > 0 ? 'above' : 'below'} recorded deposits.`}</p>
+  </section>;
+}
 
 export function LoanCollections({institutionId, load, collect, video, refresh}: {
   institutionId: number;
@@ -63,13 +99,22 @@ export function LoanCollections({institutionId, load, collect, video, refresh}: 
     {error && <p role="alert">{error}</p>}
     {!result && !error && <p role="status">Loading…</p>}
     {result && view === 'daily' && <p>{result.count} posted repayments · {currency.format(result.total_ghs ?? 0)}</p>}
+    {view === 'daily' && <div hidden={result?.day !== day || result.deposited_ghs == null}>
+      <DepositReconciliation key={`${institutionId}-${day}`} recorded={result?.deposited_ghs ?? 0}/>
+    </div>}
     {result?.items.map(row => <div className="item" key={row.id ?? row.loan_id}>
       <b>{row.customer_name}</b>
       <p>{row.account_number}{row.farm_name && ' · '+row.farm_name}</p>
       {view === 'customers' ?
         <button type="button" className="outline" onClick={() => collect(row.loan_id)}>Collect loan repayment</button> :
-        <><p>{currency.format(row.amount_ghs ?? 0)}</p>
+        <><p>{currency.format(row.amount_ghs ?? 0)} applied to loan</p>
+        {!!row.deposited_ghs && <p>{currency.format(row.deposited_ghs)} excess deposit · {row.reference}</p>}
         {row.evidence_id != null && <button type="button" className="outline" onClick={() => video(row.evidence_id!, row.evidence_media_type)}>Review video</button>}</>}
+    </div>)}
+    {view === 'daily' && result?.standalone_items?.map(row => <div className="item" key={`deposit-${row.id}`}>
+      <b>{row.customer_name}</b>
+      <p>{currency.format(row.deposited_ghs)} standalone deposit · {row.reference}</p>
+      <button type="button" className="outline" onClick={() => video(row.evidence_id, row.evidence_media_type)}>Review deposit video</button>
     </div>)}
     {result?.items.length === 0 && <p className="empty">{view === 'daily' ? 'No repayments posted for this date.' : 'No active loan accounts match this search.'}</p>}
     <div className="farmactions">
