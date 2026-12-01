@@ -12,10 +12,11 @@ interface ApprovalQueue {
   has_more: boolean;
 }
 
-export function FarmerApprovals({load, approve, revision}: {
+export function FarmerApprovals({load, approve, revision, canManage = false}: {
   load: (path: string) => Promise<ApprovalQueue>;
   revision?: number;
   approve?: (id: number) => Promise<unknown>;
+  canManage?: boolean;
 }) {
   const [queue, setQueue] = useState<ApprovalQueue | null>(null);
   const [offset, setOffset] = useState(0);
@@ -46,6 +47,7 @@ export function FarmerApprovals({load, approve, revision}: {
     {queue?.items.length===0&&<p>No {status} accounts on this page.</p>}
     {queue?.items.map(row => <div className="item between" key={row.id}>
       <div><b>{row.full_name}</b><small>{row.email}{row.phone_number&&` · ${row.phone_number}`}</small></div>
+      {canManage && <a className="outline" href={`#admin/accounts/details/${row.id}`}>Manage account access</a>}
       {approve && <button type="button" className="outline" disabled={busy} onClick={async () => {
         if (!window.confirm(`Approve ${row.full_name}’s account?`)) return;
         setBusy(true);setError('');

@@ -40,27 +40,39 @@ export function AccountLifecycle({view, api}: {view: string; api: Api}) {
     return () => {current = false;};
   }, [activityId, api, detailsId, offset, query, revision, status]);
 
-  if (detailsId) return <section className="panel"><h2>Account details</h2>
-    {error ? <p role="alert">{error}</p> : details ? <>
-      <b>{details.full_name}</b><p>{details.email}</p>
-      <p>{details.account_type.replaceAll('_', ' ')} · {details.status}</p>
-      <p>Registered {new Date(details.created_at).toLocaleDateString()}</p>
-      <p>Phone {details.has_verified_phone ? 'verified' : 'unverified'}</p>
-      {details.initial_password_required && <p>First-time password setup required</p>}
-      <a className="outline" href={`#admin/accounts/activity/${details.id}`}>Account activity</a>
-    </> : <p role="status">Loading…</p>}</section>;
-
-  if (!status && !activityId) return <section className="panel"><h2>User account management</h2>
+  if (!status && !activityId && !detailsId) return <section className="panel"><h2>User account management</h2>
     <div className="farmactions">{Object.entries(views).map(([key, text]) =>
       <a className="outline" key={key} href={`#admin/accounts/${key}`}>{text}</a>)}</div></section>;
 
   function choose(account: Account, action: Action) {
     setChoice({account, action}); setReason(''); setVerified(false); setNotice(''); setError('');
   }
+  function accountActions(account: Account) {
+    return <div className="farmactions">
+      {!detailsId && <a className="outline" href={`#admin/accounts/details/${account.id}`}>Account details</a>}
+      <a className="outline" href={`#admin/accounts/activity/${account.id}`}>Account activity</a>
+      {account.status === 'pending' && account.account_type === 'pending_farmer' && <>
+        <button className="outline" onClick={() => choose(account, 'approve')}>Activate</button>
+        <button className="outline" onClick={() => choose(account, 'reject')}>Reject</button>
+      </>}
+      {(account.status === 'pending' || account.status === 'active') &&
+        <button className="outline" onClick={() => choose(account, 'deactivate')}>Deactivate</button>}
+      {account.status === 'deactivated' && <button className="outline" onClick={() => choose(account, 'reactivate')}>Reactivate</button>}
+      {account.status === 'pending' && account.account_type === 'institution' && account.has_verified_phone &&
+        <button className="outline" onClick={() => choose(account, 'verified-setup')}>Send verified setup email</button>}
+    </div>;
+  }
   return <section className="panel">
-    <h2>{activityId ? 'Account activity' : views[status!]}</h2>
+    <h2>{detailsId ? 'Account details' : activityId ? 'Account activity' : views[status!]}</h2>
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    {activityId ? events.map(event => <div className="item" key={event.id}>
+    {detailsId ? details ? <>
+      <b>{details.full_name}</b><p>{details.email}</p>
+      <p>{details.account_type.replaceAll('_', ' ')} · {details.status}</p>
+      <p>Registered {new Date(details.created_at).toLocaleDateString()}</p>
+      <p>Phone {details.has_verified_phone ? 'verified' : 'unverified'}</p>
+      {details.initial_password_required && <p>First-time password setup required</p>}
+      {accountActions(details)}
+    </> : !error && <p role="status">Loading…</p> : activityId ? events.map(event => <div className="item" key={event.id}>
       <b>{event.action.replaceAll('_', ' ')}</b><p>{event.actor_name} · {new Date(event.created_at).toLocaleString()}</p>
       {event.reason && <p>{event.reason}</p>}
     </div>) : <>
@@ -68,22 +80,10 @@ export function AccountLifecycle({view, api}: {view: string; api: Api}) {
         onChange={e => {setOffset(0); setQuery(e.target.value);}}/></label>
       {rows.map(account => <div className="item" key={account.id}>
         <b>{account.full_name}</b><p>{account.email} · {account.account_type.replaceAll('_', ' ')} · {account.status}</p>
-        <div className="farmactions">
-          <a className="outline" href={`#admin/accounts/details/${account.id}`}>Account details</a>
-          <a className="outline" href={`#admin/accounts/activity/${account.id}`}>Account activity</a>
-          {account.status === 'pending' && account.account_type === 'pending_farmer' && <>
-            <button className="outline" onClick={() => choose(account, 'approve')}>Approve</button>
-            <button className="outline" onClick={() => choose(account, 'reject')}>Reject</button>
-          </>}
-          {(account.status === 'pending' || account.status === 'active') &&
-            <button className="outline" onClick={() => choose(account, 'deactivate')}>Deactivate</button>}
-          {account.status === 'deactivated' && <button className="outline" onClick={() => choose(account, 'reactivate')}>Reactivate</button>}
-          {account.status === 'pending' && account.account_type === 'institution' && account.has_verified_phone &&
-            <button className="outline" onClick={() => choose(account, 'verified-setup')}>Send verified setup email</button>}
-        </div>
+        {accountActions(account)}
       </div>)}
     </>}
-    {(!activityId ? rows.length === 0 : events.length === 0) && <p className="empty">No records found.</p>}
+    {!detailsId && (!activityId ? rows.length === 0 : events.length === 0) && <p className="empty">No records found.</p>}
     {choice && <form onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError('');
       try {
@@ -100,7 +100,7 @@ export function AccountLifecycle({view, api}: {view: string; api: Api}) {
       <div className="farmactions"><button className="primary" disabled={busy || !reason.trim()}>Confirm</button>
         <button className="outline" type="button" disabled={busy} onClick={() => setChoice(null)}>Cancel</button></div>
     </form>}
-    <div className="farmactions"><button className="outline" disabled={!offset} onClick={() => setOffset(offset - 50)}>Previous</button>
-      <button className="outline" disabled={!more} onClick={() => setOffset(offset + 50)}>Next</button></div>
+    {!detailsId && <div className="farmactions"><button className="outline" disabled={!offset} onClick={() => setOffset(offset - 50)}>Previous</button>
+      <button className="outline" disabled={!more} onClick={() => setOffset(offset + 50)}>Next</button></div>}
   </section>;
 }

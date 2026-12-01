@@ -2183,7 +2183,7 @@ function App(){
    {user.is_platform_owner&&<a className="outline" href="#admin/sms">SMS Management</a>}
    <a className="outline" href="#admin/security">Account security</a>
   </div></section>
-  <FarmerApprovals key="dashboard-pending" load={json} revision={workspaceRefresh}
+  <FarmerApprovals key="dashboard-pending" load={json} revision={workspaceRefresh} canManage={user.is_platform_owner}
     approve={id=>json(`/admin/farmers/${id}/approve`,{})}/>
   <InstitutionReviewPages view="institutions/pending" rows={pendingInstitutions} owner={Boolean(user.is_platform_owner)}
     search={institutionReviewSearch} setSearch={setInstitutionReviewSearch} busy={busy} decide={(id,status,reason,queue)=>
@@ -2208,8 +2208,8 @@ function App(){
    <a className="outline" href="#admin/farmers/approved">Approved accounts</a>
   </div>
  </section>}
- {adminView==='farmers/approved'&&<FarmerApprovals key="approved" load={json}/>}
- {adminView==='farmers/pending'&&<FarmerApprovals key="pending" load={json} revision={workspaceRefresh} approve={id=>json(`/admin/farmers/${id}/approve`,{})}/>}
+ {adminView==='farmers/approved'&&<FarmerApprovals key="approved" load={json} canManage={user.is_platform_owner}/>}
+ {adminView==='farmers/pending'&&<FarmerApprovals key="pending" load={json} revision={workspaceRefresh} canManage={user.is_platform_owner} approve={id=>json(`/admin/farmers/${id}/approve`,{})}/>}
  {['administrators','administrators/pending'].includes(adminView)&&user.is_platform_owner&&<AdministratorDirectory
    key={adminView} pendingOnly={adminView==='administrators/pending'} load={json}
    loadActivity={(id,offset)=>json(`/admin/administrators/${id}/activity?offset=${offset}`)}
