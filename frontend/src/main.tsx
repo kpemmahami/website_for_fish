@@ -2241,7 +2241,7 @@ function App(){
     <Line label="Principal recovery" value={recoveryRate(portfolio.principal_recovery_percent)}/>
     <p className="muted">Principal repaid divided by principal disbursed across this institution's loan accounts.</p>
    </section>}
-   <LoanCollections key={institutionId} institutionId={institutionId} load={json} refresh={portfolio}
+   <LoanCollections key={institutionId} institutionId={institutionId} load={json} refresh={portfolio} saveDepositSignoff={json}
     collect={id=>{setForm({collection_id:crypto.randomUUID(),loan_transaction_date:new Date().toISOString().slice(0,10)});void openLoan(id)}} video={(id,mediaType)=>void download('/finance/loan-evidence/'+id+'/video',
      'loan_repayment_'+id+(mediaType==='video/mp4'?'.mp4':'.webm'))}/>
  </>}

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import update, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func, or_
 from sqlalchemy.orm import Mapped, mapped_column
-from .main import Base, app, Db, CurrentUser, Farm, User, owned_farm, audit
+from .main import AuditLog, Base, app, Db, CurrentUser, Farm, User, owned_farm, audit
 from .sms_outbox import enqueue_financial_sms, notifications_enabled
 from .lending import Institution, InstitutionMember, LoanApplication, LoanDecision, application_scope, require_application_scope, member, ghs
 
@@ -927,6 +927,70 @@ def institution_disbursements(institution_id: int, user: CurrentUser, db: Db,
     ]}
 
 
+class DepositSignoffIn(BaseModel):
+    day: date
+    statement_ghs: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    statement_reference: str = Field(min_length=1, max_length=120)
+
+
+def deposit_signoff_owner(db, institution_id, user_id):
+    return db.scalar(select(InstitutionMember.id).where(
+        InstitutionMember.institution_id == institution_id, InstitutionMember.user_id == user_id,
+        InstitutionMember.status == 'active', InstitutionMember.role == 'owner',
+        InstitutionMember.branch_id.is_(None),
+    )) is not None
+
+
+def last_deposit_signoff(db, institution_id, day):
+    prefix = json.dumps({'day': day.isoformat()})[:-1] + ','
+    return db.scalar(select(AuditLog).where(
+        AuditLog.entity_type == 'institution', AuditLog.entity_id == institution_id,
+        AuditLog.action == 'sign_off_daily_deposits', AuditLog.details.startswith(prefix),
+    ).order_by(AuditLog.id.desc()).limit(1))
+
+
+def deposit_signoff_view(entry):
+    details = json.loads(entry.details)
+    return {'statement_reference': details['statement_reference'],
+            'recorded_ghs': ghs(details['amount_pesewas']),
+            'signed_at': entry.created_at.replace(tzinfo=timezone.utc) if entry.created_at.tzinfo is None else entry.created_at}
+
+
+def daily_deposit_filters(institution_id, visible_loans, day):
+    return (StandaloneDeposit.institution_id == institution_id, StandaloneDeposit.paid_on == day,
+            StandaloneDeposit.evidence_id.in_(select(LoanEvidence.id).where(LoanEvidence.loan_id.in_(visible_loans))))
+
+
+@app.post('/finance/institutions/{institution_id}/collections/deposit-signoff', tags=TAG)
+def sign_off_daily_deposits(institution_id: int, data: DepositSignoffIn, user: CurrentUser, db: Db):
+    member(db, institution_id, user.id, 'manage_staff')
+    if not deposit_signoff_owner(db, institution_id, user.id):
+        raise HTTPException(403, 'Institution-wide owner access is required')
+    from .daily_reminders import local_now
+    reference = data.statement_reference.strip()
+    if not reference or data.day > local_now().date():
+        raise HTTPException(422, 'Enter a statement reference and a valid collection date')
+    db.execute(update(Institution).where(Institution.id == institution_id).values(status=Institution.status))
+    visible_loans = scoped_loan_ids(institution_id, user.id)
+    excess = select(func.coalesce(func.sum(CollectionDeposit.amount_pesewas), 0)).join(
+        LoanRepayment, LoanRepayment.id == CollectionDeposit.repayment_id,
+    ).where(LoanRepayment.loan_id.in_(visible_loans), LoanRepayment.paid_on == data.day).scalar_subquery()
+    standalone = select(func.coalesce(func.sum(StandaloneDeposit.amount_pesewas), 0)).where(
+        *daily_deposit_filters(institution_id, visible_loans, data.day),
+    ).scalar_subquery()
+    amount = db.scalar(select(excess + standalone))
+    if amount != cents(data.statement_ghs):
+        raise HTTPException(409, 'The statement total differs from current recorded deposits')
+    details = json.dumps({'day': data.day.isoformat(), 'statement_reference': reference, 'amount_pesewas': amount})
+    entry = last_deposit_signoff(db, institution_id, data.day)
+    if entry is None or entry.details != details:
+        audit(db, user, 'sign_off_daily_deposits', 'institution', institution_id, details)
+        db.flush()
+        entry = last_deposit_signoff(db, institution_id, data.day)
+    db.commit()
+    return deposit_signoff_view(entry)
+
+
 @app.get('/finance/institutions/{institution_id}/collections', tags=TAG)
 def daily_collections(institution_id: int, user: CurrentUser, db: Db,
                       day: date | None = None, offset: int = Query(0, ge=0)):
@@ -950,8 +1014,7 @@ def daily_collections(institution_id: int, user: CurrentUser, db: Db,
         func.coalesce(func.sum(CollectionDeposit.amount_pesewas), 0),
     ).select_from(LoanRepayment).join(LoanAccount, LoanAccount.id == LoanRepayment.loan_id)
       .outerjoin(CollectionDeposit, CollectionDeposit.repayment_id == LoanRepayment.id).where(*filters)).one()
-    deposit_filters = (StandaloneDeposit.institution_id == institution_id, StandaloneDeposit.paid_on == day,
-                       StandaloneDeposit.evidence_id.in_(select(LoanEvidence.id).where(LoanEvidence.loan_id.in_(visible_loans))))
+    deposit_filters = daily_deposit_filters(institution_id, visible_loans, day)
     standalone_total, standalone_count = db.execute(select(
         func.coalesce(func.sum(StandaloneDeposit.amount_pesewas), 0), func.count(StandaloneDeposit.id),
     ).where(*deposit_filters)).one()
@@ -960,7 +1023,10 @@ def daily_collections(institution_id: int, user: CurrentUser, db: Db,
         .join(LoanEvidence, LoanEvidence.id == StandaloneDeposit.evidence_id)
         .where(*deposit_filters).order_by(StandaloneDeposit.id.desc()).offset(offset).limit(26)).all()
     deposited_total += standalone_total
+    can_sign_off = deposit_signoff_owner(db, institution_id, user.id)
+    signoff = last_deposit_signoff(db, institution_id, day) if can_sign_off else None
     return {'day': day, 'total_ghs': ghs(total), 'deposited_ghs': ghs(deposited_total),
+            'can_sign_off_deposits': can_sign_off, 'deposit_signoff': deposit_signoff_view(signoff) if signoff else None,
             'standalone_count': standalone_count, 'standalone_items': [
                 {'id': row.id, 'customer_name': name, 'reference': row.reference,
                  'deposited_ghs': ghs(row.amount_pesewas), 'evidence_id': row.evidence_id,

@@ -267,6 +267,16 @@ def test_loan_servicing_permissions_and_balances():
     assert posted['total_ghs'] == 11300
     assert posted['deposited_ghs'] == 75
     assert posted['total_received_ghs'] == 11375
+    signoff_path = f'/finance/institutions/{iid}/collections/deposit-signoff'
+    signoff = {'day': today, 'statement_ghs': '75.00', 'statement_reference': 'Test statement 01'}
+    assert client.post(signoff_path, json=signoff, headers=officer).status_code == 404
+    assert client.post(signoff_path, json={**signoff, 'statement_ghs': '74.99'}, headers=lender).status_code == 409
+    signed = client.post(signoff_path, json=signoff, headers=lender)
+    assert signed.status_code == 200, signed.text
+    assert signed.json()['recorded_ghs'] == 75
+    assert client.post(signoff_path, json=signoff, headers=lender).json() == signed.json()
+    assert client.get(daily, headers=lender).json()['deposit_signoff'] == signed.json()
+    assert client.get(daily, headers=officer).json()['deposit_signoff'] is None
 
 
     branch_root = f'/finance/institutions/{iid}/branches'

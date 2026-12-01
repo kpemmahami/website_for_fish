@@ -20,6 +20,13 @@ interface CollectionPage {
   count?: number;
   deposited_ghs?: number;
   standalone_items?: DepositRow[];
+  can_sign_off_deposits?: boolean;
+  deposit_signoff?: DepositSignoff | null;
+}
+interface DepositSignoff {
+  statement_reference: string;
+  recorded_ghs: number;
+  signed_at: string;
 }
 interface DepositRow {
   id: number;
@@ -36,8 +43,17 @@ export function depositStatementDifference(statement: string, recorded: number):
   return Math.round(Number(statement) * 100) - Math.round(recorded * 100);
 }
 
-function DepositReconciliation({recorded}: {recorded: number}) {
+function DepositReconciliation({recorded, signoff, save}: {
+  recorded: number;
+  signoff?: DepositSignoff | null;
+  save?: (statement: string, reference: string) => Promise<DepositSignoff>;
+}) {
   const [statement, setStatement] = useState('');
+  const [reference, setReference] = useState('');
+  const [saved, setSaved] = useState<DepositSignoff | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const latest = saved ?? signoff;
   const difference = depositStatementDifference(statement, recorded);
   return <section>
     <h3>Daily deposit reconciliation</h3>
@@ -51,15 +67,33 @@ function DepositReconciliation({recorded}: {recorded: number}) {
       ? 'Enter the deposit total from an independent statement for the same date and scope.'
       : difference === 0 ? 'Statement matches recorded deposits.'
         : `Statement is ${currency.format(Math.abs(difference) / 100)} ${difference > 0 ? 'above' : 'below'} recorded deposits.`}</p>
+    {latest && <p role="status">Sign-off saved for {latest.statement_reference} · {currency.format(latest.recorded_ghs)}
+      {' · '}{new Date(latest.signed_at).toLocaleString('en-GH', {timeZone: 'Africa/Accra'})}.
+      {Math.round(latest.recorded_ghs * 100) !== Math.round(recorded * 100) && ' Recorded deposits have changed since sign-off.'}</p>}
+    {save && <>
+      <label className="field"><span>Statement reference</span>
+        <input value={reference} maxLength={120} onChange={event => setReference(event.target.value)}/>
+      </label>
+      <button type="button" className="outline" disabled={busy || difference !== 0 || !reference.trim()}
+        onClick={async () => {
+          setBusy(true);
+          setError('');
+          try { setSaved(await save(statement, reference.trim())); }
+          catch (failure) { setError(String(failure)); }
+          finally { setBusy(false); }
+        }}>Save deposit sign-off</button>
+      {error && <p role="alert">{error}</p>}
+    </>}
   </section>;
 }
 
-export function LoanCollections({institutionId, load, collect, video, refresh}: {
+export function LoanCollections({institutionId, load, collect, video, refresh, saveDepositSignoff}: {
   institutionId: number;
   load: (path: string) => Promise<CollectionPage>;
   collect: (loanId: number) => void;
   video: (id: number, mediaType?: string | null) => void;
   refresh: unknown;
+  saveDepositSignoff: (path: string, body: {day: string; statement_ghs: string; statement_reference: string}) => Promise<DepositSignoff>;
 }) {
   const [view, setView] = useState<'daily' | 'customers'>('daily');
   const [search, setSearch] = useState('');
@@ -100,7 +134,10 @@ export function LoanCollections({institutionId, load, collect, video, refresh}: 
     {!result && !error && <p role="status">Loading…</p>}
     {result && view === 'daily' && <p>{result.count} posted repayments · {currency.format(result.total_ghs ?? 0)}</p>}
     {view === 'daily' && <div hidden={result?.day !== day || result.deposited_ghs == null}>
-      <DepositReconciliation key={`${institutionId}-${day}`} recorded={result?.deposited_ghs ?? 0}/>
+      <DepositReconciliation key={`${institutionId}-${day}`} recorded={result?.deposited_ghs ?? 0}
+        signoff={result?.deposit_signoff} save={result?.can_sign_off_deposits ? (statement, reference) =>
+          saveDepositSignoff(`/finance/institutions/${institutionId}/collections/deposit-signoff`,
+            {day, statement_ghs: statement, statement_reference: reference}) : undefined}/>
     </div>}
     {result?.items.map(row => <div className="item" key={row.id ?? row.loan_id}>
       <b>{row.customer_name}</b>
