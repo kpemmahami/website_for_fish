@@ -2193,6 +2193,8 @@ function App(){
    <SmsManagement key={adminView} view={adminView.slice(4)} api={json}/>}
  {(adminView==='accounts'||adminView.startsWith('accounts/'))&&user.is_platform_owner&&
    <AccountLifecycle key={adminView} view={adminView.slice(9)} api={json}/>}
+ {(adminView==='accounts'||adminView.startsWith('accounts/'))&&!user.is_platform_owner&&
+   <section className="panel"><h2>User account management</h2><p role="alert">This session needs Platform Owner access to manage user accounts.</p></section>}
  {adminView==='security'&&<section className="panel">
    {phoneVerification}
    <AdministratorAuthenticator phone={user.phone_number??null} enrolled={Boolean(user.authenticator_enrolled)}

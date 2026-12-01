@@ -102,6 +102,10 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
       <dt>Status</dt><dd>{statusLabel(row.status)}</dd>
     </dl>
     <a className="outline" href={'#admin/institutions/history/'+row.id}>View approval history</a>
+    {owner && <div className="row-actions">
+      <a className="outline" href="#admin/accounts/all">Manage user account access</a>
+      <a className="outline" href="#admin/accounts/pending">Open pending account setup</a>
+    </div>}
     <div className="row-actions">{Object.entries(actions).map(([status, label]) =>
       <button key={status} type="button" className="outline" disabled={busy} onClick={() => {
         const reason = window.prompt('Enter a reason for this decision.');

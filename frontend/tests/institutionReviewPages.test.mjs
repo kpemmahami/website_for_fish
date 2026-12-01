@@ -45,3 +45,9 @@ test('decision actions appear only on the review destination and respect the own
   doesNotMatch(render('/review/2'), />Suspend</);
   match(render('/review/2', {owner: true}), />Suspend</);
 });
+
+test('institution details link owners to user account controls', () => {
+  match(render('/details/2', {owner: true}), /#admin\/accounts\/all/);
+  match(render('/details/2', {owner: true}), /#admin\/accounts\/pending/);
+  doesNotMatch(render('/details/2'), /#admin\/accounts\//);
+});
