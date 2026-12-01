@@ -246,11 +246,20 @@ def test_loan_servicing_permissions_and_balances():
     deposit_payload = {**payload, 'amount_ghs': '25.00', 'evidence_id': deposit_video.json()['id'],
                        'collection_id': str(uuid4())}
     assert client.post(deposit_path, json=deposit_payload, headers=reviewer).status_code == 404
-    receipt = client.post(deposit_path, json=deposit_payload, headers=officer)
+    assert client.post(deposit_path, json={**deposit_payload, 'customer_consented': False},
+                       headers=officer).status_code == 422
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        requests = [workers.submit(client.post, deposit_path, json=deposit_payload, headers=officer)
+                    for _ in range(2)]
+        receipt, concurrent_deposit = [request.result(timeout=15) for request in requests]
     assert receipt.status_code == 200, receipt.text
+    assert concurrent_deposit.status_code == 200, concurrent_deposit.text
+    assert concurrent_deposit.json() == receipt.json()
     assert receipt.json()['applied_to_loan_ghs'] == 0
     assert receipt.json()['deposited_ghs'] == 25
     assert client.post(deposit_path, json=deposit_payload, headers=officer).json() == receipt.json()
+    assert client.post(deposit_path, json={**deposit_payload, 'amount_ghs': '26.00'},
+                       headers=officer).status_code == 409
     assert client.get(disbursements, headers=lender).json()['totals'] == final_totals
     assert client.get('/finance/my-collection-deposits', headers=farmer).json()[0]['recorded_deposits_ghs'] == 75
     posted = client.get(daily, headers=officer).json()

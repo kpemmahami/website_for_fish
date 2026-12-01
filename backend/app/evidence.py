@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, or_, select
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .main import Base, app, Db, CurrentUser, ProductionUnit, User, audit, owned_farm
+from .main import AuditLog, Base, app, Db, CurrentUser, ProductionUnit, User, audit, owned_farm
 from .operations import FishSample, Mortality, StockingCycle, WaterQuality, owned_cycle, has_supervisor_access
 from .feeding import FeedLedger
 
@@ -218,6 +218,11 @@ def attach_record_evidence(
     ))
     if item is None:
         raise HTTPException(422, 'Required video evidence does not match this farm, unit, cycle, or activity')
+    if user.account_type == 'farm_staff' and not db.scalar(select(AuditLog.id).where(
+        AuditLog.actor_id == user.id, AuditLog.entity_type == 'record_evidence',
+        AuditLog.entity_id == evidence_id, AuditLog.action == 'create',
+    ).limit(1)):
+        raise HTTPException(422, 'Upload your own video before recording this entry')
     if item.cycle_id not in (None, cycle_id):
         raise HTTPException(422, 'Required video evidence is linked to a different stocking cycle')
     if item.record_id is not None or item.archived_at is not None:
@@ -266,6 +271,11 @@ async def upload_evidence(
         from .farm_staff import feeding_write_scope
 
         farm, delegated = feeding_write_scope(farm_id, unit_id, user, db)
+    elif user.account_type == 'farm_staff':
+        from .farm_staff import staff_evidence_scope
+
+        farm = staff_evidence_scope(db, user, farm_id, record_type)
+        delegated = True
     else:
         farm = owned_farm(farm_id, user, db)
     unit = db.scalar(select(ProductionUnit).where(
@@ -433,6 +443,10 @@ def create_activity_challenge(farm_id: int, data: ChallengeIn, user: CurrentUser
         from .farm_staff import feeding_write_scope
 
         feeding_write_scope(farm_id, data.unit_id, user, db)
+    elif user.account_type == 'farm_staff':
+        from .farm_staff import staff_evidence_scope
+
+        staff_evidence_scope(db, user, farm_id, data.activity_type)
     else:
         owned_farm(farm_id, user, db)
     unit = db.scalar(select(ProductionUnit).where(

@@ -360,6 +360,7 @@ def receive_feed(
         raise HTTPException(422, 'Feed expiry date cannot be before its receipt date')
     entry = FeedLedger(feed_id=feed_id, event_type='receipt', quantity_delta_kg=data.quantity_kg,
                        cost_ghs=data.total_cost_ghs, occurred_on=data.occurred_on, notes=data.notes,
+                       recorded_by=user.id,
                        supplier=data.supplier or feed.supplier, batch_number=data.batch_number,
                        expiry_date=data.expiry_date, reference_number=data.reference_number)
     db.add(entry); db.flush()
@@ -397,6 +398,7 @@ def reconcile_feed_stock(
         quantity_delta_kg=variance,
         occurred_on=data.occurred_on,
         notes=data.reason,
+        recorded_by=user.id,
         evidence_id=evidence_id,
     )
     db.add(entry)

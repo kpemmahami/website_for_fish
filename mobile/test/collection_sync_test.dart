@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:aquafarm_mobile/api_client.dart';
 import 'package:aquafarm_mobile/app_controller.dart';
 import 'package:aquafarm_mobile/collection_entry.dart';
+import 'package:aquafarm_mobile/evidence_capture.dart';
 import 'package:aquafarm_mobile/offline_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 
 class MemoryCollections extends OfflineStore {
   final row = <String, Object?>{
@@ -39,7 +43,72 @@ class MemoryCollections extends OfflineStore {
   }
 }
 
+class PendingCollectionWrite extends OfflineStore {
+  final write = Completer<void>();
+  Map<String, Object?>? queued;
+
+  @override
+  Future<void> queueCollection(Map<String, Object?> row) async {
+    await write.future;
+    queued = row;
+  }
+}
+
 void main() {
+  testWidgets('a collection keeps its video if the form closes during save', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('aquafarm-collection-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final video = File('${folder.path}/collection.mp4')
+      ..writeAsStringSync('clip');
+    final store = PendingCollectionWrite();
+    final controller = AppController(store)
+      ..api = ApiClient(baseUrl: 'https://example.com')
+      ..user = {'id': 3};
+    addTearDown(controller.dispose);
+    final navigator = GlobalKey<NavigatorState>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        home: CollectionEntry(
+          controller: controller,
+          scope: 'test-scope',
+          loan: const {
+            'loan_id': 4,
+            'customer_name': 'Test borrower',
+            'account_number': 'AQUA-LOAN-000004',
+          },
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '25.00');
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pump();
+    await tester.tap(find.text('Record confirmation video'));
+    await tester.pumpAndSettle();
+    navigator.currentState!.pop(
+      EvidenceCapture(
+        videoPath: video.path,
+        capturedAt: '2026-11-25T12:00:00Z',
+        deviceRecordedAt: '2026-11-25T12:00:15Z',
+        latitude: 0,
+        longitude: 0,
+        accuracy: 0,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save to sync queue'));
+    await tester.tap(find.text('Save to sync queue'));
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    store.write.complete();
+    await tester.pump();
+    expect(store.queued?['video_path'], video.path);
+    expect(await tester.runAsync(video.exists), isTrue);
+  });
+
   test('manual sync retains a failed collection and retries with the same reference', () async {
     final store = MemoryCollections();
     final controller = AppController(store)..token = 'test-token';

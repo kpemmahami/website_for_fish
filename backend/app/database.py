@@ -45,8 +45,6 @@ def database_failure_reason(url: URL, error: Exception) -> str:
     if code == '28P01':
         return 'database_password_rejected'
     if url.get_backend_name() == 'postgresql':
-        if not url.password:
-            return 'database_password_missing'
         if url.password in ('[YOUR-DATABASE-PASSWORD]', 'YOUR-DATABASE-PASSWORD'):
             return 'database_password_placeholder'
     message = str(original).lower()
@@ -65,4 +63,6 @@ def database_failure_reason(url: URL, error: Exception) -> str:
     ):
         if any(phrase in message for phrase in phrases):
             return reason
+    if url.get_backend_name() == 'postgresql' and not url.password:
+        return 'database_password_missing'
     return 'database_error_unclassified'

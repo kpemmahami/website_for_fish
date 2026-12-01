@@ -218,6 +218,17 @@ PERMISSIONS = ('processing.view','processing.create','processing.complete','proc
 def permissions_for(db,user,biz):
     if biz.owner_id==user.id:
         return set(PERMISSIONS)
+    if user.account_type == 'farm_staff':
+        from .farm_staff import active_staff
+
+        staff = active_staff(db, user)
+        if staff is None or db.get(Farm, staff.farm_id).owner_id != biz.owner_id:
+            return set()
+        if 'supervisor' in staff.permissions:
+            return {'processing.view', 'processing_reports.view', 'pricing.view'}
+        if 'processing' in staff.permissions:
+            return {'processing.view', 'processing.create', 'processing.complete', 'processing.quality_review', 'packaging.create'}
+        return set()
     member=db.scalar(select(ProcessingMember).where(ProcessingMember.business_id==biz.id,ProcessingMember.user_id==user.id))
     return set(json.loads(member.permissions)) if member else set()
 
@@ -231,6 +242,14 @@ def rows(db,model,where):
 
 
 def business_for(db,user):
+    if user.account_type == 'farm_staff':
+        from .farm_staff import active_staff
+
+        staff = active_staff(db, user)
+        if staff and {'processing', 'supervisor'}.intersection(staff.permissions):
+            farm = db.get(Farm, staff.farm_id)
+            return db.scalar(select(ProcessingBusiness).where(ProcessingBusiness.owner_id == farm.owner_id))
+        return None
     owner=db.scalar(select(ProcessingBusiness).where(ProcessingBusiness.owner_id==user.id))
     if owner and owner.business_type!='farmer':
         return owner
@@ -285,7 +304,7 @@ class PartyIn(BaseModel):
 def get_business(user:CurrentUser,db:Db):
     biz=business_for(db,user)
     if biz is None:
-        return {'business_type':'farmer','name':user.full_name}
+        return {'business_type':'farmer','name':user.full_name,'is_owner':user.account_type != 'farm_staff'}
     return {**view(biz),'is_owner':biz.owner_id==user.id,'permissions':sorted(permissions_for(db,user,biz))}
 
 
@@ -440,6 +459,11 @@ def allocate(batch_id:int,data:InputIn,user:CurrentUser,db:Db):
         if lot is None:
             raise HTTPException(404,'Harvest unavailable')
         owned_farm(lot.farm_id,db.get(User,biz.owner_id),db)
+        if user.account_type == 'farm_staff':
+            from .farm_staff import staff_can
+
+            if not staff_can(db, user, lot.farm_id, 'processing'):
+                raise HTTPException(404, 'Harvest unavailable')
         if batch.started_on<lot.harvested_on:
             raise HTTPException(422,'Batch start cannot predate harvest')
         db.execute(update(HarvestLot).where(HarvestLot.id==lot.id).values(quantity_kg=HarvestLot.quantity_kg))
@@ -984,6 +1008,11 @@ def workspace(user:CurrentUser,db:Db):
                      'pricing':pricing(unit,lot.weight_per_unit_kg,Decimal(20)),
                      'movements':[view(item) for item in rows(db,Movement,Movement.lot_id==lot.id)]})
     farms=rows(db,Farm,(Farm.owner_id==biz.owner_id)&Farm.archived_at.is_(None))
+    if user.account_type == 'farm_staff':
+        from .farm_staff import active_staff
+
+        staff = active_staff(db, user)
+        farms = [farm for farm in farms if farm.id == staff.farm_id]
     sales=[{**sale_view(db,row),'cost_ghs':ghs(row.processing_cost_pesewas) if row.processing_cost_pesewas is not None else None}
            for row in rows(db,FishSale,FishSale.business_id==biz.id)]
     harvests=[{**view(row),'available_kg':remaining_kg(db,row)} for row in rows(
@@ -997,6 +1026,8 @@ def workspace(user:CurrentUser,db:Db):
         for lot in lots:
             lot['pricing']={}
             lot['inventory_value_ghs']=None
+            if user.account_type == 'farm_staff':
+                lot.pop('material_cost_pesewas', None)
         for batch in batches:
             batch['cost']={'input_kg':batch['cost']['input_kg']}
             for source in batch['sources']:
@@ -1038,6 +1069,11 @@ def report(user:CurrentUser,db:Db,start:date|None=None,end:date|None=None,
         raise HTTPException(422,'Enter a valid reporting date range')
     if farm_id is not None:
         owned_farm(farm_id,db.get(User,biz.owner_id),db)
+        if user.account_type == 'farm_staff':
+            from .farm_staff import staff_can
+
+            if not staff_can(db, user, farm_id, 'processing', read=True):
+                raise HTTPException(404, 'Farm not found')
     if batch_id:
         scoped(db,Batch,biz,batch_id)
     data=workspace(user,db)
@@ -1256,7 +1292,13 @@ def evidence_list(user:CurrentUser,db:Db,farm_id:int|None=None,batch_id:int|None
     if page<1 or page>1000000 or start and end and start>end:
         raise HTTPException(422,'Enter a valid evidence page and date range')
     if farm_id is not None:
-        owned_farm(farm_id,user,db)
+        if user.account_type == 'farm_staff':
+            from .farm_staff import staff_can
+
+            if not staff_can(db, user, farm_id, 'processing', read=True):
+                raise HTTPException(404, 'Farm not found')
+        else:
+            owned_farm(farm_id,user,db)
     biz=business(db,user)
     media=ProcessingEvidence
     filters=[media.business_id==biz.id]

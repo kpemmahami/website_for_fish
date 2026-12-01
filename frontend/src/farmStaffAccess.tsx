@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useState, type ReactNode} from 'react';
 
 interface Assignment {
   user_id: number;
@@ -10,7 +10,7 @@ interface Assignment {
   can_record_feeding: boolean;
 }
 
-interface AssignedUnit {
+export interface AssignedUnit {
   farm_id: number;
   farm_name: string;
   unit_id: number;
@@ -29,24 +29,21 @@ interface FeedingPage {
   has_more: boolean;
 }
 
-export function FarmStaffAccess({farmId, units, load, grant, revoke}: {
+export function FarmStaffAccess({farmId, load, revoke, renderFeedingEntry}: {
   farmId: number | null;
-  units: {id: number; name: string}[];
   load: (path: string) => Promise<any>;
-  grant: (path: string, email: string, canRecordFeeding: boolean) => Promise<unknown>;
   revoke: (path: string) => Promise<unknown>;
+  renderFeedingEntry: (unit: AssignedUnit, onSaved: () => void) => ReactNode;
 }) {
   const [assigned, setAssigned] = useState<AssignedUnit[]>([]);
   const [granted, setGranted] = useState<Assignment[]>([]);
-  const [unit, setUnit] = useState('');
-  const [email, setEmail] = useState('');
-  const [canRecordFeeding, setCanRecordFeeding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [activity, setActivity] = useState<ActivityPage|null>(null);
   const [activityOffset, setActivityOffset] = useState(0);
   const [feeding, setFeeding] = useState<{unitId: number; offset: number; page: FeedingPage}|null>(null);
   const [feedingBusy, setFeedingBusy] = useState(false);
+  const [entryUnit, setEntryUnit] = useState<number|null>(null);
   const refresh = useCallback(async () => {
     const [mine, access] = await Promise.all([
       load('/staff/assigned-units'),
@@ -95,6 +92,7 @@ export function FarmStaffAccess({farmId, units, load, grant, revoke}: {
     finally {setBusy(false)}
   }
 
+  if (farmId && !assigned.length && !granted.length && !error) return null;
   return <section className="panel">
     <h2>Production unit access</h2>
     {error&&<p role="alert" className="alert">{error}</p>}
@@ -103,6 +101,14 @@ export function FarmStaffAccess({farmId, units, load, grant, revoke}: {
       <b>{row.unit_name}</b><small>{row.farm_name} · {row.unit_type} · {row.can_record_feeding?'Feeding access':'Read-only'}</small>
       <button type="button" className="outline small" disabled={feedingBusy}
         onClick={()=>void loadFeeding(row.unit_id,0)}>View feeding history</button>
+      {row.can_record_feeding&&<button type="button" className="outline small"
+        onClick={()=>setEntryUnit(entryUnit===row.unit_id?null:row.unit_id)}>
+        {entryUnit===row.unit_id?'Close feeding form':'Record feeding'}
+      </button>}
+      {row.can_record_feeding&&entryUnit===row.unit_id&&renderFeedingEntry(row,()=>{
+        setEntryUnit(current=>current===row.unit_id?null:current);
+        void loadFeeding(row.unit_id,0);
+      })}
       {feeding?.unitId===row.unit_id&&<div>
         <h4>Feeding history</h4>
         {feeding.page.items.length===0&&<p>No feeding records for this unit.</p>}
@@ -118,28 +124,8 @@ export function FarmStaffAccess({farmId, units, load, grant, revoke}: {
         </div>
       </div>}
     </div>)}
-    {farmId&&<>
-      <h3>Manage unit access</h3>
-      <form className="farmform" onSubmit={event=>{
-        event.preventDefault();
-        void save(async()=>{
-          await grant(`/farms/${farmId}/units/${unit}/staff-access`,email,canRecordFeeding);
-          setEmail('');
-        });
-      }}>
-        <label className="field"><span>Existing farmer account email</span>
-          <input type="email" required value={email} onChange={event=>setEmail(event.target.value)}/>
-        </label>
-        <label className="field"><span>Production unit</span>
-          <select required value={unit} onChange={event=>setUnit(event.target.value)}>
-            <option value="">Select a unit</option>
-            {units.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
-          </select>
-        </label>
-        <label className="consent"><input type="checkbox" checked={canRecordFeeding}
-          onChange={event=>setCanRecordFeeding(event.target.checked)}/> Allow recording feeding for this unit</label>
-        <button type="submit" className="primary" disabled={busy||units.length===0}>Save unit access</button>
-      </form>
+    {farmId&&granted.length>0&&<>
+      <h3>Existing unit assignments</h3>
       {granted.filter(row=>row.is_active).map(row=><div className="item" key={`${row.unit_id}:${row.user_id}`}>
         <b>{row.full_name} · {row.unit_name}</b><small>{row.email} · {row.can_record_feeding?'Feeding access':'Read-only'}</small>
         <button type="button" className="outline small" disabled={busy} onClick={()=>{

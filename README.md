@@ -1,6 +1,6 @@
 # AquaFarm Manager Ghana — Phase 1
 
-Working FastAPI backend: registration, login, authenticated farm CRUD, and per-user farm isolation.
+FastAPI backend, React web portal, and Android Flutter app for farm operations and financial institution workflows in Ghana.
 
 ## Windows setup (PowerShell)
 
@@ -22,14 +22,15 @@ For this simple local project, load `.env` into your shell:
 
 ```powershell
 Get-Content .env | Where-Object { $_ -match '^[^#].*=' } | ForEach-Object { $k,$v = $_ -split '=',2; [Environment]::SetEnvironmentVariable($k,$v,'Process') }
+python -m alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
 Open http://127.0.0.1:8000/docs and use the interactive API.
 
 ## Test steps
-1. POST `/auth/register` with `full_name`, `email`, and a 12+ character `password`.
-2. POST `/auth/login` with `email` and `password`; copy `access_token`.
+1. POST `/auth/register` with `full_name`, `email`, `phone_number`, and a `password`. New farmer accounts enter pending approval by default.
+2. Use an approved farmer account for the remaining steps. The isolated local test portal below provisions one. POST `/auth/login` with `email` and `password` and copy `access_token`.
 3. Click **Authorize** in Swagger, paste the token (Swagger's HTTP Bearer input normally expects the token alone).
 4. POST `/farms` with `name`, `region`, `district`, `farm_type` (pond/cage/tank/mixed), `species`.
 5. GET `/farms` to see your farms; PUT and DELETE via `/farms/{farm_id}`.
@@ -95,7 +96,7 @@ database** named `aquafarm_test_*`, using the `postgresql+psycopg://`
 scheme, then run `python -m pytest -q` from `backend`.
 
 ## Important limitations
-This is a backend-only development starter, **not production ready**. It lacks email verification, password resets, rate limiting, audit trails, production migrations, backups, billing, refresh tokens, staff roles, and a mobile UI. Do not expose it publicly until those are addressed. Deleting a farm is permanent in this prototype; use soft deletion for commercial operation.
+See the [master completion checklist](MASTER_COMPLETION_CHECKLIST.md) for the current release gates, including live delivery, signed-in portal checks, Android field collections, and the remaining institution servicing work. The steps above provide a local API smoke test. The [mobile runbook](mobile/README.md) covers Android setup and offline collection behavior.
 
 
 ## Farmer, institution, and administrator access
@@ -156,7 +157,7 @@ python -m tools.seed_local_test_accounts
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 ```
 
-From `frontend`, run `npm.cmd run dev -- --mode local-test --configLoader runner`
+From `frontend`, run `npm.cmd run dev -- --mode local-test`
 and open `http://127.0.0.1:5174/`. Select Platform administrator, Farmer, or
 Bank or financial institution and enter the corresponding local test username
 `admin`, `farmer`, or `bank`. Rerunning the seed command leaves existing test
@@ -175,6 +176,16 @@ before starting Uvicorn. In the debug app, set the backend address to
 `http://10.0.2.2:8001`. New farmer and processor registrations can open the
 workspace immediately. Use fictional account details. Existing pending accounts
 keep their approval status. Hosted signup is unaffected.
+
+## Farm staff accounts
+
+On the web portal, select a farm, open **Staff Management**, and choose **Add staff**. Enter the staff member’s full name, phone number, email, and password, then select Feeding records, Production, Processing, Inventory, or Finance. Operational permissions can be combined. Choose Farm supervisor on its own to grant oversight and staff activation controls.
+
+Staff sign in through **Farmer or farm staff** with their phone number or email and password. Their web workspace shows the areas assigned to them. Android supports the staff feeding workspace and its offline queue. The owner can edit permissions and activate or deactivate accounts. A supervisor can activate or deactivate operational staff assigned to the same farm. Deactivation ends existing staff sessions and blocks sign-in until the account is activated.
+
+Processing uses the farm owner’s shared processing business. Farm production, feeding, inventory, and expense access use the selected farm. Existing unit assignments remain available in Staff Management and can be revoked by the owner. Deploy migration `0048_farm_staff_members` before releasing the updated backend.
+
+In **Production**, staff can select **Harvest**, choose an active stocking cycle, record the fish count, weight and loss, then attach the GPS video. The saved harvest adds available stock after losses. Staff with Production access and farm supervisors can review the new lot in **Harvest history**.
 
 ## Institution staff invitations
 

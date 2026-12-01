@@ -40,11 +40,14 @@ class AppController extends ChangeNotifier {
   bool initialized = false;
 
   bool get isInstitution => user?['account_type'] == 'institution';
+  bool get isFarmStaff => user?['account_type'] == 'farm_staff';
 
   Future<void> acceptInstitutionSession(String accessToken) async {
     api.token = accessToken;
     try {
-      final account = Map<String, dynamic>.from(await api.get('/auth/me') as Map);
+      final account = Map<String, dynamic>.from(
+        await api.get('/auth/me') as Map,
+      );
       if (account['account_type'] != 'institution') {
         throw const ApiException('An institution account is required.');
       }
@@ -75,17 +78,21 @@ class AppController extends ChangeNotifier {
     apiBaseUrl = _preferences.getString('api_base_url') ?? defaultApiUrl;
     token = _preferences.getString('access_token');
     api = ApiClient(baseUrl: apiBaseUrl, token: token);
-    _connectivitySubscription =
-        Connectivity().onConnectivityChanged.listen((results) {
+    _connectivitySubscription = Connectivity().onConnectivityChanged.listen((
+      results,
+    ) {
       if (results.any((result) => result != ConnectivityResult.none) &&
-          token != null && !isInstitution) {
+          token != null &&
+          !isInstitution) {
         unawaited(syncPending());
       }
     });
     if (token != null) {
       try {
         user = Map<String, dynamic>.from(await api.get('/auth/me') as Map);
-        if (user?['account_type'] != 'pending_farmer' && !isInstitution) await refresh();
+        if (user?['account_type'] != 'pending_farmer' && !isInstitution) {
+          await refresh();
+        }
       } on ApiException catch (exception) {
         if (exception.statusCode == 401) {
           await signOut();
@@ -109,7 +116,9 @@ class AppController extends ChangeNotifier {
         uri.userInfo.isNotEmpty ||
         uri.hasQuery ||
         uri.hasFragment) {
-      throw const ApiException('Enter a valid API address, including http:// or https://.');
+      throw const ApiException(
+        'Enter a valid API address, including http:// or https://.',
+      );
     }
     if (normalized == apiBaseUrl) return;
     if (token != null) await signOut();
@@ -122,20 +131,29 @@ class AppController extends ChangeNotifier {
   }
 
   Future<String> requestPasswordRecovery(String email) async {
-    final result = await api.send('POST', '/auth/password-recovery/request', body: {
-      'portal': 'farmer',
-      'email': email.trim(),
-    }) as Map;
+    final result = await api.send(
+      'POST',
+      '/auth/password-recovery/request',
+      body: {'portal': 'farmer', 'email': email.trim()},
+    ) as Map;
     return result['message'] as String;
   }
 
   Future<String?> requestPhoneVerification() async {
-    final result = await api.send('POST', '/auth/me/phone-verification/request', body: {}) as Map;
+    final result = await api.send(
+      'POST',
+      '/auth/me/phone-verification/request',
+      body: {},
+    ) as Map;
     return result['destination'] as String?;
   }
 
   Future<void> confirmPhoneVerification(String code) async {
-    final result = await api.send('POST', '/auth/me/phone-verification/confirm', body: {'code': code}) as Map;
+    final result = await api.send(
+      'POST',
+      '/auth/me/phone-verification/confirm',
+      body: {'code': code},
+    ) as Map;
     final account = user;
     if (account != null) {
       user = {...account, 'phone_verified_at': result['phone_verified_at']};
@@ -148,8 +166,38 @@ class AppController extends ChangeNotifier {
     return results.map((row) => Map<String, dynamic>.from(row as Map)).toList();
   }
 
-  Future<Map<String, dynamic>> loadStaffFeedingOptions(int farmId, int unitId) async {
-    final result = await api.get('/farms/$farmId/units/$unitId/staff-feeding-options') as Map;
+  Future<Map<String, dynamic>> loadStaffFeedingOptions(
+    int farmId,
+    int unitId,
+  ) async {
+    final result = await api.get(
+      '/farms/$farmId/units/$unitId/staff-feeding-options',
+    ) as Map;
+    return Map<String, dynamic>.from(result);
+  }
+
+  Future<Map<String, dynamic>> loadFarmAssistant(int farmId) async {
+    final result = await api.get('/farms/$farmId/assistant') as Map;
+    return Map<String, dynamic>.from(result);
+  }
+
+  Future<Map<String, dynamic>> askFarmAssistant(
+    int farmId, {
+    required String question,
+    required int? cycleId,
+    required double marginPct,
+    required List<Map<String, String>> history,
+  }) async {
+    final result = await api.send(
+      'POST',
+      '/farms/$farmId/assistant',
+      body: {
+        'question': question,
+        'cycle_id': cycleId,
+        'margin_pct': marginPct,
+        'history': history,
+      },
+    ) as Map;
     return Map<String, dynamic>.from(result);
   }
 
@@ -169,16 +217,20 @@ class AppController extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      final response = Map<String, dynamic>.from(await api.send(
-        'POST',
-        '/auth/login',
-        body: {'email': email.trim(), 'password': password},
-      ) as Map);
+      final response = Map<String, dynamic>.from(
+        await api.send(
+          'POST',
+          '/auth/login',
+          body: {'email': email.trim(), 'password': password},
+        ) as Map,
+      );
       token = response['access_token'] as String;
       api.token = token;
       await _preferences.setString('access_token', token!);
       user = Map<String, dynamic>.from(await api.get('/auth/me') as Map);
-      if (user?['account_type'] != 'pending_farmer' && !isInstitution) await refresh();
+      if (user?['account_type'] != 'pending_farmer' && !isInstitution) {
+        await refresh();
+      }
     } on Object catch (exception) {
       error = exception.toString();
     } finally {
@@ -197,22 +249,30 @@ class AppController extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      await api.send('POST', '/auth/register', body: {
-        'full_name': fullName.trim(),
-        'email': email.trim(),
-        'phone_number': phoneNumber.trim(),
-        'password': password,
-      });
-      final response = Map<String, dynamic>.from(await api.send(
+      await api.send(
         'POST',
-        '/auth/login',
-        body: {'email': email.trim(), 'password': password},
-      ) as Map);
+        '/auth/register',
+        body: {
+          'full_name': fullName.trim(),
+          'email': email.trim(),
+          'phone_number': phoneNumber.trim(),
+          'password': password,
+        },
+      );
+      final response = Map<String, dynamic>.from(
+        await api.send(
+          'POST',
+          '/auth/login',
+          body: {'email': email.trim(), 'password': password},
+        ) as Map,
+      );
       token = response['access_token'] as String;
       api.token = token;
       await _preferences.setString('access_token', token!);
       user = Map<String, dynamic>.from(await api.get('/auth/me') as Map);
-      if (user?['account_type'] != 'pending_farmer' && !isInstitution) await refresh();
+      if (user?['account_type'] != 'pending_farmer' && !isInstitution) {
+        await refresh();
+      }
     } on Object catch (exception) {
       error = exception.toString();
     } finally {
@@ -227,7 +287,9 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       user = Map<String, dynamic>.from(await api.get('/auth/me') as Map);
-      if (user?['account_type'] != 'pending_farmer' && !isInstitution) await refresh();
+      if (user?['account_type'] != 'pending_farmer' && !isInstitution) {
+        await refresh();
+      }
     } on ApiException catch (exception) {
       if (exception.statusCode == 401) {
         await signOut();
@@ -264,6 +326,10 @@ class AppController extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
+      if (isFarmStaff) {
+        await _refreshPendingCount();
+        return;
+      }
       final loadedFarms = (await api.get('/farms') as List)
           .map((item) => Map<String, dynamic>.from(item as Map))
           .toList();
@@ -305,14 +371,20 @@ class AppController extends ChangeNotifier {
     feeds = (results[2] as List)
         .map((item) => Map<String, dynamic>.from(item as Map))
         .toList();
-    final cycleLists = await Future.wait(units.map((unit) async {
-      final unitCycles = await api.get('/farms/$farmId/units/${unit['id']}/cycles');
-      return (unitCycles as List).map((item) => {
+    final cycleLists = await Future.wait(
+      units.map((unit) async {
+        final unitCycles = await api.get(
+          '/farms/$farmId/units/${unit['id']}/cycles',
+        );
+        return (unitCycles as List).map(
+          (item) => {
             ...Map<String, dynamic>.from(item as Map),
             'unit_id': unit['id'],
             'unit_name': unit['name'],
-          });
-    }));
+          },
+        );
+      }),
+    );
     cycles = cycleLists.expand((items) => items).toList();
   }
 
@@ -391,12 +463,15 @@ class AppController extends ChangeNotifier {
     syncing = true;
     notifyListeners();
     try {
-      final result = await SyncService(api, store)
-          .synchronize(currentUser['id'] as int);
+      final result = await SyncService(
+        api,
+        store,
+      ).synchronize(currentUser['id'] as int);
       pendingCount = result.pending;
       if (result.synced > 0) {
-        notice = 'Synced ${result.synced} offline record${result.synced == 1 ? '' : 's'}.';
-        await refreshSelectedFarm();
+        notice =
+            'Synced ${result.synced} offline record${result.synced == 1 ? '' : 's'}.';
+        if (!isFarmStaff) await refreshSelectedFarm();
       }
       if (result.message != null && result.pending > 0) {
         error = 'Some records are still waiting to sync: ${result.message}';
@@ -427,11 +502,13 @@ class AppController extends ChangeNotifier {
           continue;
         }
         try {
-          final challenge = Map<String, dynamic>.from(await api.send(
-            'POST',
-            '/farms/${farm['id']}/evidence-challenges',
-            body: {'unit_id': unit['id'], 'activity_type': activity},
-          ) as Map);
+          final challenge = Map<String, dynamic>.from(
+            await api.send(
+              'POST',
+              '/farms/${farm['id']}/evidence-challenges',
+              body: {'unit_id': unit['id'], 'activity_type': activity},
+            ) as Map,
+          );
           await store.cacheChallenge(
             id: challenge['id'] as int,
             ownerId: currentUser['id'] as int,
@@ -447,7 +524,9 @@ class AppController extends ChangeNotifier {
       }
     }
     if (errors.isNotEmpty) {
-      throw ApiException('Could not prepare every offline code: ${errors.first}');
+      throw ApiException(
+        'Could not prepare every offline code: ${errors.first}',
+      );
     }
     notice = prepared == 0
         ? 'Valid offline activity codes are already prepared.'

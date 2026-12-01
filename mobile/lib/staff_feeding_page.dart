@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_controller.dart';
@@ -28,6 +30,7 @@ class _StaffFeedingPageState extends State<StaffFeedingPage> {
   );
   int? _cycleId;
   int? _feedId;
+  int _sessionNumber = 0;
   bool _busy = false;
   String? _error;
 
@@ -42,7 +45,7 @@ class _StaffFeedingPageState extends State<StaffFeedingPage> {
     super.dispose();
   }
 
-  Future<void> _capture() async {
+  Future<void> _capture(Map? cycle, Map? session) async {
     if (!_form.currentState!.validate() ||
         _cycleId == null ||
         _feedId == null) {
@@ -82,6 +85,26 @@ class _StaffFeedingPageState extends State<StaffFeedingPage> {
           .toUtc()
           .toIso8601String()
           .substring(0, 10);
+      if (session != null) {
+        final feedingDate = cycle!['feeding_date'] as String;
+        final captured = DateTime.parse(evidence.capturedAt);
+        final time = session['scheduled_time'] as String?;
+        final start = time == null
+            ? null
+            : DateTime.parse('${feedingDate}T${time}Z');
+        final deadline = DateTime.parse(session['deadline'] as String);
+        if (capturedDate != feedingDate ||
+            (cycle['schedule_id'] != null &&
+                (start == null ||
+                    captured.isBefore(start) ||
+                    !captured.isBefore(deadline)))) {
+          File(evidence.videoPath).delete().ignore();
+          setState(
+            () => _error = 'The video was recorded outside this session. Select Unscheduled and record again.',
+          );
+          return;
+        }
+      }
       await widget.controller.queueOperation(
         farmId: _farmId,
         unit: unit,
@@ -94,6 +117,11 @@ class _StaffFeedingPageState extends State<StaffFeedingPage> {
           'fed_on': capturedDate,
           'actual_fed_at': evidence.capturedAt,
           'notes': _notes.text.trim(),
+          if (session != null) ...{
+            'session_number': session['number'],
+            'schedule_id': cycle!['schedule_id'],
+            'recommendation_id': cycle['recommendation_id'],
+          },
         },
       );
       if (!mounted) return;
@@ -124,6 +152,19 @@ class _StaffFeedingPageState extends State<StaffFeedingPage> {
         final options = snapshot.requireData;
         final cycles = options['cycles'] as List;
         final feeds = options['feeds'] as List;
+        final cycle = cycles
+            .cast<Map>()
+            .where((row) => row['id'] == _cycleId)
+            .firstOrNull;
+        final sessions = (cycle?['sessions'] as List? ?? const []).cast<Map>();
+        final availableSessions = sessions.where(
+          (row) =>
+              row['status'] == 'due' ||
+              (row['status'] == 'upcoming' && row['scheduled_time'] == null),
+        );
+        final session = availableSessions
+            .where((row) => row['number'] == _sessionNumber)
+            .firstOrNull;
         if (options['location_configured'] != true ||
             cycles.isEmpty ||
             feeds.isEmpty) {
@@ -158,10 +199,44 @@ class _StaffFeedingPageState extends State<StaffFeedingPage> {
                       ),
                     ),
                 ],
-                onChanged: _busy ? null : (value) => _cycleId = value,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() {
+                        _cycleId = value;
+                        _sessionNumber = 0;
+                      }),
                 validator: (value) =>
                     value == null ? 'Select an active stocking cycle' : null,
               ),
+              if (sessions.isNotEmpty)
+                DropdownButtonFormField<int>(
+                  key: ValueKey(_cycleId),
+                  initialValue: 0,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Feeding session',
+                  ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: 0,
+                      child: Text('Unscheduled'),
+                    ),
+                    for (final row in availableSessions)
+                      DropdownMenuItem(
+                        value: row['number'] as int,
+                        child: Text(
+                          [
+                            row['name'] ?? "Session ${row['number']}",
+                            if (row['scheduled_time'] != null)
+                              row['scheduled_time'],
+                          ].join(' · '),
+                        ),
+                      ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (value) => setState(() => _sessionNumber = value ?? 0),
+                ),
               DropdownButtonFormField<int>(
                 decoration: const InputDecoration(labelText: 'Feed product'),
                 items: [
@@ -206,6 +281,12 @@ class _StaffFeedingPageState extends State<StaffFeedingPage> {
                 controller: _notes,
                 enabled: !_busy,
                 maxLength: 1000,
+                validator: (value) =>
+                    sessions.isNotEmpty &&
+                        session == null &&
+                        value?.trim().isNotEmpty != true
+                    ? 'Explain why this feeding was unscheduled'
+                    : null,
                 decoration: const InputDecoration(
                   labelText: 'Feeding notes',
                   helperText: 'If the unit has a schedule, explain why this feeding was unscheduled.',
@@ -214,7 +295,7 @@ class _StaffFeedingPageState extends State<StaffFeedingPage> {
               if (_error != null)
                 Semantics(liveRegion: true, child: Text(_error!)),
               FilledButton(
-                onPressed: _busy ? null : _capture,
+                onPressed: _busy ? null : () => _capture(cycle, session),
                 child: const Text('Record evidence video'),
               ),
             ],

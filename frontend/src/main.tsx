@@ -25,7 +25,10 @@ import {InstitutionStaff} from './institutionStaff';
 import {AdministratorDirectory} from './administratorDirectory';
 import {AdministratorAuthenticator} from './administratorAuthenticator';
 import {FarmerApprovals} from './farmerApprovals';
-import {FarmStaffAccess} from './farmStaffAccess';
+import {FarmStaffAccess, type AssignedUnit} from './farmStaffAccess';
+import {FarmStaffRoster} from './farmStaffRoster';
+import {FarmStaffWork} from './farmStaffWork';
+import {StaffFeedingEntry, type RecordedVideo} from './staffFeedingEntry';
 import {MobileWorkspaceNav} from './mobileWorkspaceNav';
 import {PhoneReplacement, PhoneVerification} from './phoneVerification';
 import React, {useEffect,useState,useCallback,useRef} from 'react';
@@ -84,17 +87,6 @@ function GpsFields({latitude,longitude,onChange}:{latitude:any;longitude:any;onC
  {message&&<p className="muted gps-message" role="status">{message}{accuracy!==null?` Approximate accuracy: ±${accuracy} m.`:''}</p>}
  <p className="muted gps-hint">Capture GPS while physically at this location. Permission is required. You can also enter both coordinates manually.</p></div>
 }
-
-type RecordedVideo={
- blob:Blob;
- capturedAt:string;
- deviceRecordedAt:string;
- latitude?:number;
- longitude?:number;
- gpsAccuracy?:number;
- challengeId?:number;
- challengeCode?:string;
-};
 
 function EvidenceRecorder({activity,unit,onChange,getChallenge,requireFarmGps=true}:{activity:string;unit:Obj|null|undefined;onChange:(video:RecordedVideo|null)=>void;getChallenge:(activity:string,unitId:number)=>Promise<Obj|null>;requireFarmGps?:boolean}){
  const [recording,setRecording]=useState(false);
@@ -452,7 +444,7 @@ function App(){
    const info=await json('/processing/business');setProcessingBusiness(info);
  },[json,token]);
  useEffect(()=>{
-   if(user&&user.account_type!=='institution'&&user.account_type!=='pending_farmer'&&!user.is_platform_admin)void refreshProcessingBusiness().catch(()=>setProcessingBusiness(null));
+   if(user&&user.account_type!=='institution'&&user.account_type!=='pending_farmer'&&user.account_type!=='farm_staff'&&!user.is_platform_admin)void refreshProcessingBusiness().catch(()=>setProcessingBusiness(null));
  },[user,refreshProcessingBusiness]);
  const processorOnly=processingBusiness?.business_type==='processor'&&processingBusiness?.is_owner!==false;
  const loadHarvestSchedule=useCallback(async()=>{
@@ -473,14 +465,14 @@ function App(){
      await Promise.all([loadHarvestSchedule(),loadFarm()]);
    }catch(e){setError(String(e))}finally{setBusy(false)}
  }
- const getEvidenceChallenge=useCallback(async(activity:string,unitId:number)=>{
-   if(!farmId)throw new Error('Select a farm before recording evidence.');
+ const getEvidenceChallenge=useCallback(async(activity:string,unitId:number,targetFarmId=farmId)=>{
+   if(!targetFarmId)throw new Error('Select a farm before recording evidence.');
    const challengeActivities=['feeding','growth','mortality','stocking','feed_stock_count','fish_transfer','harvest','sale_dispatch','treatment'];
    if(!challengeActivities.includes(activity))return null;
-   return json(`/farms/${farmId}/evidence-challenges`,{unit_id:unitId,activity_type:activity});
+   return json(`/farms/${targetFarmId}/evidence-challenges`,{unit_id:unitId,activity_type:activity});
  },[farmId,json]);
- async function uploadOperationEvidence(activity:string,unit:Obj,recording:RecordedVideo,cycleId?:number){
-   if(!farmId)throw new Error('Select a farm before uploading evidence.');
+ async function uploadOperationEvidence(activity:string,unit:Obj,recording:RecordedVideo,cycleId?:number,targetFarmId=farmId){
+   if(!targetFarmId)throw new Error('Select a farm before uploading evidence.');
    const query=new URLSearchParams({
      unit_id:String(unit.id),
      unit_tag:String(unit.evidence_tag),
@@ -495,12 +487,19 @@ function App(){
    if(cycleId!==undefined)query.set('cycle_id',String(cycleId));
    if(recording.challengeId!==undefined)query.set('challenge_id',String(recording.challengeId));
    if(recording.challengeCode)query.set('challenge_code',recording.challengeCode);
-   const response=await api(`/farms/${farmId}/evidence?${query.toString()}`,{
+   const response=await api(`/farms/${targetFarmId}/evidence?${query.toString()}`,{
      method:'POST',
      headers:{'Content-Type':recording.blob.type||'video/webm'},
      body:recording.blob,
    });
    return response.json();
+ }
+ function renderStaffFeeding(assignment:AssignedUnit,onSaved:()=>void){
+   return <StaffFeedingEntry key={assignment.unit_id} unit={assignment} load={json} post={json} onSaved={onSaved}
+     upload={async(cycleId,tag,video)=>(await uploadOperationEvidence('feeding',
+       {id:assignment.unit_id,evidence_tag:tag},video,cycleId,assignment.farm_id)).id}
+     recorder={onChange=><EvidenceRecorder activity="feeding" unit={{id:assignment.unit_id}} onChange={onChange}
+       getChallenge={(activity,unitId)=>getEvidenceChallenge(activity,unitId,assignment.farm_id)}/>}/>;
  }
  async function uploadLoanEvidence(activity:'loan_application'|'disbursement'|'repayment',recording:RecordedVideo,loanId?:number,retryUpload=false){
    if(loanId===undefined&&!farmId)throw new Error('Select a farm before submitting a loan application.');
@@ -516,7 +515,7 @@ function App(){
      :`/finance/loans/${loanId}/evidence?${query.toString()}`;
    return (await api(path,{method:'POST',headers:{'Content-Type':recording.blob.type||'video/webm'},body:recording.blob})).json();
  }
- const loadBase=useCallback(async()=>{if(!token)return;try{const u=await json('/auth/me');setUser(u);if(u.account_type==='pending_farmer'){setError('');return}
+ const loadBase=useCallback(async()=>{if(!token)return;try{const u=await json('/auth/me');setUser(u);if(u.account_type==='pending_farmer'||u.account_type==='farm_staff'){setFarmId(null);setError('');return}
  if(u.is_platform_admin){
    setPage('admin');
    setProfileForm({phone_number:u.phone_number??'',sms_daily_records_enabled:u.sms_daily_records_enabled??false,sms_loan_reminders_enabled:u.sms_loan_reminders_enabled??false,sms_financial_alerts_enabled:u.sms_financial_alerts_enabled??false});
@@ -1480,7 +1479,7 @@ function App(){
    <div className="brand dark"><Waves size={30}/><span>AquaFarm <b>Manager Ghana</b></span></div>
    <label className="field"><span>Portal</span><select value={portal} disabled={busy} onChange={e=>{
      setPortal(e.target.value as typeof portal);setAuthMode('login');setShowLoginPassword(false);setNeedsAuthenticator(false);setUseRecoveryCode(false);setForm({});setError('');setNotice('');
-   }}><option value="farmer">Farmer</option><option value="institution">Bank or financial institution</option><option value="admin">Super Admin / Platform administrator</option></select></label>
+   }}><option value="farmer">Farmer or farm staff</option><option value="institution">Bank or financial institution</option><option value="admin">Super Admin / Platform administrator</option></select></label>
    {authMode==='login'&&(localTestPortal?<div className="workspace-tabs">
      <p className="muted">Choose a local test account to fill in its username and select its portal.</p>
      <div className="farmactions">{testAccounts.map(account=><button key={account.username} type="button" className="outline small" disabled={busy} onClick={()=>{
@@ -1547,6 +1546,12 @@ function App(){
        logout();
      }}/>}
  </React.Fragment>;
+ if(user?.account_type==='farm_staff')return <FarmStaffWork key={user.id} name={user.full_name} permissions={user.farm_staff_permissions??[]}
+   request={json} api={api} download={download} signOut={logout} refresh={()=>void loadBase()} renderFeeding={renderStaffFeeding}
+   recorder={(targetFarm,activity,unit,onChange)=><EvidenceRecorder activity={activity} unit={unit} onChange={onChange}
+     getChallenge={(activity,unitId)=>getEvidenceChallenge(activity,unitId,targetFarm)}/>}
+   upload={async(targetFarm,activity,unit,video,cycle)=>(await uploadOperationEvidence(activity,unit,video,cycle,targetFarm)).id}
+   chart={(title,data)=>cashChart(title,data)}/>;
  if(user?.account_type==='pending_farmer')return <div className="authwrap"><div className="authcard">
    <h1>Account pending approval</h1>
    <p>An AquaFarm administrator needs to approve your account before you can use the dashboard.</p>
@@ -1592,13 +1597,12 @@ function App(){
   <button className="outline" aria-pressed={page==='reports'} onClick={()=>openReport(null)}>Reports &amp; Analytics</button>
   <button className="outline" aria-pressed={page==='expenses'} onClick={()=>setPage('expenses')}>Farm Expenses</button>
  </div>}
- {page==='staff'&&<><FarmStaffAccess key={farmId??'assigned'} farmId={farmId} units={units.map(unit=>({id:unit.id,name:unit.name}))}
-   load={json} grant={(path,email,canRecordFeeding)=>json(path,{email,can_record_feeding:canRecordFeeding})}
-   revoke={path=>api(path,{method:'DELETE'})}/>
- <section className="panel"><h2>Farm supervisors</h2>
-  <p className="muted">Supervisors verify farm evidence.</p>
-  {!farmId?<p className="empty">Select a farm.</p>:workspaceError?<ErrorNotice message={workspaceError} retry={()=>setWorkspaceRefresh(value=>value+1)}/>:staffRows===null?<p role="status">Loading supervisors?</p>:staffRows.length?staffRows.map(row=><div className="item" key={row.id}><b>{row.full_name}</b><small>{row.email}</small></div>):<p className="empty">No supervisors assigned to this farm.</p>}
- </section></>}
+ {page==='staff'&&<>{farmId?<FarmStaffRoster key={`roster-${farmId}`} farmId={farmId} request={json}/>:<section className="panel"><h2>Staff members</h2><p>Select a farm to add staff.</p></section>}
+ <FarmStaffAccess key={`access-${farmId??'assigned'}`} farmId={farmId} load={json}
+   revoke={path=>api(path,{method:'DELETE'})} renderFeedingEntry={renderStaffFeeding}/>
+ {staffRows&&staffRows.length>0&&<section className="panel"><h2>Existing evidence supervisors</h2>
+  {staffRows.map(row=><div className="item" key={row.id}><b>{row.full_name}</b><small>{row.email}</small></div>)}
+ </section>}</>}
  {page==='sales'&&<section className="panel">
   {processingBusiness?.business_type==='integrated'&&<button className="outline" onClick={()=>openProcessing('sales')}>Processed Product Sales</button>}
   <div className="farmactions workspace-tabs" aria-label="Sales views">
@@ -2048,7 +2052,8 @@ function App(){
   </>:<div className="infobox">Loading active stocking cycle...</div>}
  </section>}
  </>}
- {page==='processing'&&<ProcessingWorkspace key={processingRevision} initial={processingEntry} farmId={farmId} load={json} api={api} download={download} onBusinessChange={()=>void refreshProcessingBusiness()}/>}
+ {page==='processing'&&<ProcessingWorkspace key={processingRevision} initial={processingEntry} farmId={farmId} load={json} api={api} download={download} onBusinessChange={()=>void refreshProcessingBusiness()}
+   onStaffManagement={farmId?()=>setPage('staff'):undefined}/>}
  {page==='history'&&(farmId?<><FarmActivityHistory key={farmId+':'+(historyContext.unit??'')+':'+(historyContext.cycle??'')}
   farmId={farmId} context={historyContext} load={json} api={api} change={openHistory} revision={workspaceRefresh}/>
   {historyContext.tab==='evidence'&&processingBusiness?.business_type==='integrated'&&

@@ -45,7 +45,27 @@ void main() {
             jsonEncode({
               'location_configured': true,
               'cycles': [
-                {'id': 8, 'species': 'Tilapia', 'stocked_on': '2026-11-24'},
+                {
+                  'id': 8,
+                  'species': 'Tilapia',
+                  'stocked_on': '2026-11-24',
+                  'feeding_date': '2026-11-30',
+                  'schedule_id': 3,
+                  'sessions': [
+                    {
+                      'number': 1,
+                      'name': 'Morning feed',
+                      'scheduled_time': '08:00',
+                      'status': 'due',
+                    },
+                    {
+                      'number': 2,
+                      'name': 'Afternoon feed',
+                      'scheduled_time': '14:00',
+                      'status': 'upcoming',
+                    },
+                  ],
+                },
               ],
               'feeds': [
                 {'id': 9, 'name': 'Pellets'},
@@ -66,6 +86,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Record assigned feeding'), findsOneWidget);
       expect(find.text('Record evidence video'), findsOneWidget);
+      await tester.tap(find.text('Active stocking cycle'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Tilapia').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unscheduled'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Morning feed'), findsOneWidget);
+      expect(find.textContaining('Afternoon feed'), findsNothing);
+      await tester.tap(find.textContaining('Morning feed'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Morning feed'), findsOneWidget);
       controller.dispose();
     },
   );

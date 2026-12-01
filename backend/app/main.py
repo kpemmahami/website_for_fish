@@ -169,7 +169,8 @@ class UserOut(BaseModel):
     sms_daily_records_enabled: bool
     sms_loan_reminders_enabled: bool
     sms_financial_alerts_enabled: bool
-    account_type: Literal['legacy', 'farmer', 'pending_farmer', 'institution', 'admin']
+    farm_staff_permissions: list[str] | None = None
+    account_type: Literal['legacy', 'farmer', 'pending_farmer', 'institution', 'admin', 'farm_staff']
     is_platform_admin: bool = False
     is_platform_owner: bool = False
     authenticator_enrolled: bool = False
@@ -252,8 +253,10 @@ class AuditOut(BaseModel):
 def audit(db: Session, user: User, action: str, entity_type: str, entity_id: int, details: str = '{}'):
     db.add(AuditLog(actor_id=user.id, action=action, entity_type=entity_type, entity_id=entity_id, details=details))
 
-def get_db():
+def get_db(request: Request):
     with SessionLocal() as db:
+        endpoint = request.scope.get('endpoint')
+        db.info['farm_staff_route'] = (getattr(endpoint, '__name__', None), request.method)
         yield db
 
 Db = Annotated[Session, Depends(get_db)]
@@ -302,7 +305,16 @@ def current_user(user: AuthenticatedUser) -> User:
 CurrentUser = Annotated[User, Depends(current_user)]
 
 def owned_farm(farm_id: int, user: User, db: Session) -> Farm:
-    farm = db.scalar(select(Farm).where(Farm.id == farm_id, Farm.owner_id == user.id, Farm.archived_at.is_(None)))
+    if user.account_type == 'farm_staff':
+        from .farm_staff import can_access_farm_route
+
+        if not can_access_farm_route(db, user, farm_id):
+            raise HTTPException(status_code=404, detail='Farm not found')
+        farm = db.scalar(select(Farm).where(Farm.id == farm_id, Farm.archived_at.is_(None)))
+    else:
+        farm = db.scalar(select(Farm).where(
+            Farm.id == farm_id, Farm.owner_id == user.id, Farm.archived_at.is_(None),
+        ))
     if farm is None:
         raise HTTPException(status_code=404, detail='Farm not found')
     return farm
@@ -468,6 +480,11 @@ def login_account(data: Login, db: Session, account_types: tuple[str, ...]) -> T
             raise HTTPException(status_code=401, detail='Invalid credentials')
     if user is None or user.is_suspended or user.account_type not in account_types or not password_hash.verify(data.password, user.password_hash):
         raise HTTPException(status_code=401, detail='Invalid credentials')
+    if user.account_type == 'farm_staff':
+        from .farm_staff import active_staff
+
+        if active_staff(db, user) is None:
+            raise HTTPException(status_code=401, detail='Invalid credentials')
     if user.account_type == 'institution' and user.initial_password_required:
         return InitialPasswordChallenge(initial_password_token=institution_challenge(user, INITIAL_PASSWORD_PURPOSE))
     if user.account_type == 'institution' and user.phone_verified_at is not None:
@@ -488,7 +505,7 @@ def login_account(data: Login, db: Session, account_types: tuple[str, ...]) -> T
 @app.post('/auth/login', response_model=Token)
 @app.post('/auth/farmer/login', response_model=Token)
 def login(data: Login, db: Db):
-    return login_account(data, db, ('farmer', 'legacy', 'pending_farmer'))
+    return login_account(data, db, ('farmer', 'legacy', 'pending_farmer', 'farm_staff'))
 
 
 @app.post('/auth/institution/login', response_model=Token | InitialPasswordChallenge | InstitutionMfaChallenge)
@@ -534,11 +551,10 @@ class InstitutionMfaConfirm(InitialPasswordProof):
 
 
 @app.post('/auth/institution/mfa/request')
-def send_institution_mfa(data: InitialPasswordProof, db: Db, request: Request):
+def send_institution_mfa(data: InitialPasswordProof, db: Db):
     from .phone_verification import send_institution_phone_code
 
-    return send_institution_phone_code(db, institution_mfa_account(data.token, db), data.token,
-                                       request.client.host if request.client else None)
+    return send_institution_phone_code(db, institution_mfa_account(data.token, db), data.token)
 
 
 @app.post('/auth/institution/mfa/confirm', response_model=Token)
@@ -554,11 +570,10 @@ def confirm_institution_mfa(data: InstitutionMfaConfirm, db: Db):
 
 
 @app.post('/auth/institution/initial-password/verification')
-def send_initial_password_verification(data: InitialPasswordProof, db: Db, request: Request):
+def send_initial_password_verification(data: InitialPasswordProof, db: Db):
     from .phone_verification import send_institution_phone_code
 
-    return send_institution_phone_code(db, initial_password_account(data.token, db), data.token,
-                                       request.client.host if request.client else None)
+    return send_institution_phone_code(db, initial_password_account(data.token, db), data.token)
 
 
 @app.post('/auth/institution/initial-password', response_model=Token)
@@ -609,9 +624,18 @@ def me(user: AuthenticatedUser, db: Db):
     from .administrator_verification import AdministratorContactProof
 
     proof = db.get(AdministratorContactProof, user.id) if user.is_platform_admin else None
+    staff_permissions = None
+    if user.account_type == 'farm_staff':
+        from .farm_staff import active_staff
+
+        member = active_staff(db, user)
+        if member is None:
+            raise HTTPException(401, 'Invalid or expired token')
+        staff_permissions = member.permissions
     return UserOut.model_validate(user).model_copy(update={
         'is_platform_owner': is_platform_owner(user, db),
         'authenticator_enrolled': proof is not None and proof.last_authenticator_step is not None,
+        'farm_staff_permissions': staff_permissions,
     })
 
 @app.patch('/auth/me', response_model=UserOut)
@@ -651,6 +675,15 @@ def create_farm(data: FarmIn, user: CurrentUser, db: Db):
 
 @app.get('/farms', response_model=list[FarmOut])
 def list_farms(user: CurrentUser, db: Db):
+    if user.account_type == 'farm_staff':
+        from .farm_staff import active_staff
+
+        member = active_staff(db, user)
+        if member is None:
+            return []
+        return db.scalars(select(Farm).where(
+            Farm.id == member.farm_id, Farm.archived_at.is_(None),
+        ).order_by(Farm.id)).all()
     return db.scalars(select(Farm).where(Farm.owner_id == user.id, Farm.archived_at.is_(None)).order_by(Farm.id)).all()
 
 @app.get('/farms/{farm_id}', response_model=FarmOut)

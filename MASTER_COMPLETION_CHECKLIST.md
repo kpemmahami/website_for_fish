@@ -27,10 +27,13 @@ Audit date: 26 November 2026 (Africa/Accra). This checklist consolidates the ava
 
 ## Work queue
 
+- [ ] **Arkesel SMS V2 release.** Shared gateway, existing OTP routes, owner SMS management, and selected opt-in notifications are implemented locally. The populated PostgreSQL migration rehearsal passed. Complete sandbox, carrier and signed-in browser acceptance before cutover. See the [implementation and deployment report](ARKESEL_SMS_RELEASE.md) for remaining workflow coverage.
+
 - [ ] **1. Restore live recovery and verify privileged access.** Configure a verified Resend sender in Render, test delivery and session revocation across portals, verify Hubtel and activation delivery, then complete lost authenticator and lost phone workflows, required privileged MFA rollout, and granular admin roles.
 - [ ] **2. Finish Android field collections acceptance.** Run camera/audio, offline capture, restart, retry, sync, exactly-once ledger reconciliation and protected playback on an isolated loan. Verify media survives deployment, and define the offline age and restart behavior before release. Test monthly delivery with an eligible opted-in borrower.
-- [ ] **Add customer deposits and excess-loan allocations.** Keep customer funds separate from the repayment ledger. Implement consented allocation, customer balances, receipts, idempotency and reconciliation. See the Phase 1D checklist.
-- [ ] **3. Finish farm staff workflows.** Add dedicated onboarding and lifecycle, scheduled and web feeding entry, scoped operational roles and authorization checks. Run attribution and cross-farm denial tests.
+- [ ] **Finish customer deposit servicing.** Existing institution customers can record standalone deposits and view recorded deposit totals. Field collections post the repayment and any excess deposit separately, with a shared receipt and retry reference. Customer enrollment without a prior loan, explicit confirmation of the split, reconciled balances, reversals and hosted acceptance remain open. See the Phase 1D checklist.
+- [ ] **3. Finish farm staff workflows.** Owners can create dedicated staff accounts and grant feeding, production, processing, inventory, or finance access. Supervisors can review farm work and activate or deactivate operational staff. The web supports all staff workspaces and Android supports staff feeding. Signed-in browser and device acceptance remain open.
+  - On 30 November 2026, Edge on localhost captured a 15-second recording with the real HP Wide Vision HD Camera and microphone. Browser high-accuracy location timed out after 20 seconds. No Android device was connected. A signed-in harvest capture with a live location and successful evidence submission remains open.
 - [ ] **4. Complete Phase 1C operational simplification.** Split feed product registration from stock receipts and balances. Verify catalogue references, alerts and feed calculations. Reconcile financial classifications, expand history coverage and verify supported camera controls and device storage.
 - [ ] **5. Complete Phase 1D and 1D.1 pages.** Finish owner, farmer, staff, institution, lending, production, sales, finance, inventory, processing and settings status views. Verify deep links, refresh, Back, accessibility, role isolation and unsaved/failed form behavior.
 - [ ] **6. Verify earlier business specifications.** Replay the inventory table above with fictional data. Record expected and actual calculations, report artifacts, permissions and remaining defects for each workflow.
@@ -54,6 +57,10 @@ Audit date: 26 November 2026 (Africa/Accra). This checklist consolidates the ava
 
 Two simultaneous submissions of the same collection returned the same receipt and created exactly one daily ledger item. The authorized collector retrieved the attached fixture bytes, and an unrelated account was denied. Both loan-servicing tests passed against SQLite and disposable loopback PostgreSQL after migrating from an empty schema. The emulator has the Android test build installed. Real camera and audio, offline restart and Android playback still require device acceptance with an isolated loan.
 
+On the Pixel 3a API 36 emulator, the installed Android build opened Collections for the signed-in Local Test Bank. Two existing pending collections remained visible after a force-stop and cold launch. This check did not exercise offline capture or sync. Camera and audio quality and protected playback remain unverified.
+
+The Android collection form now shows the 24-hour video upload deadline. The [mobile runbook](mobile/README.md) records the connectivity required to load customers, how to resume a saved collection after restarting and signing in, and the two-hour window to attach newly uploaded evidence. Full offline customer lookup after a cold launch and on-device capture and sync acceptance remain open.
+
 ## Phase 2 financial institution servicing
 
 See the [Phase 2A audit and implementation plan](PHASE_2A_AUDIT.md) for the external loan cutover, risk register and stage gates. Phase 2A adds no runtime changes.
@@ -61,6 +68,10 @@ See the [Phase 2A audit and implementation plan](PHASE_2A_AUDIT.md) for the exte
 Phase 2N is included in the combined program. See the [supplementary traceability matrix](PHASE_2N_TRACEABILITY.md) for dependencies, acceptance gates and accounting progress. Batch the hosted migration and deployment after the combined release passes.
 
 ## Combined release checkpoint
+
+On 1 December 2026, the public Render frontend, backend `/health`, and backend `/ready` returned HTTP 200. The health request succeeded on retry after an initial timeout. Hosted migration confirmation and signed-in acceptance remain open. An isolated SQLite instance migrated to `0048_farm_staff_members` passed HTTP registration, signed-in farm creation, and staff roster access with fictional data. All 95 backend tests passed on isolated SQLite and disposable PostgreSQL. All eight web tests and ten Flutter tests passed. Flutter analysis found no issues. The standard frontend build passed without the bundle-size warning, and Edge rendered its sign-in controls.
+
+On 30 November 2026, the API started against a fresh isolated SQLite database migrated through `0047_sms_deliveries`. `/health`, `/ready` and `/docs` returned HTTP 200. All 94 backend tests passed on each of isolated SQLite and disposable loopback PostgreSQL. The local web proxy reached the API, all eight web tests passed, and the production build passed with `--configLoader runner` and a bundle-size warning. Flutter analysis found no issues and all nine mobile tests passed, including video retention when the form closes during a queue save.
 
 - The current branch includes monthly accounting periods (0045), independent review for externally settled disbursements (0046), and a public demo with fictional records. Independent review is opt-in per institution. The broader authorization work remains open.
 - All 77 backend tests passed on each of isolated SQLite and disposable loopback PostgreSQL after migrating empty databases through 0046. Coverage includes disbursement reservation, approval and rejection, and the guard on local-only SMS verification. All eight web tests passed. The production build passed with `npm run build -- --configLoader runner` and reported a bundle-size warning.

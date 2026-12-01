@@ -1,5 +1,7 @@
 import 'institution_workspace.dart';
 import 'collection_entry.dart';
+import 'farm_assistant_page.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -82,12 +84,64 @@ class _AppBootstrapState extends State<AppBootstrap> {
           builder: (context, _) => widget.controller.user == null
               ? LoginPage(controller: widget.controller)
               : widget.controller.isInstitution
-                  ? InstitutionWorkspace(controller: widget.controller)
-                  : widget.controller.user?['account_type'] == 'pending_farmer'
-                  ? ApprovalPendingPage(controller: widget.controller)
-                  : MobileHome(controller: widget.controller),
+              ? InstitutionWorkspace(controller: widget.controller)
+              : widget.controller.user?['account_type'] == 'pending_farmer'
+              ? ApprovalPendingPage(controller: widget.controller)
+              : widget.controller.isFarmStaff
+              ? FarmStaffHome(controller: widget.controller)
+              : MobileHome(controller: widget.controller),
         );
       },
+    );
+  }
+}
+
+class FarmStaffHome extends StatelessWidget {
+  const FarmStaffHome({required this.controller, super.key});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final permissions =
+        controller.user?['farm_staff_permissions'] as List? ?? const [];
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Farm staff'),
+        actions: [
+          IconButton(
+            tooltip: 'Sign out',
+            icon: const Icon(Icons.logout),
+            onPressed: controller.signOut,
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Text(controller.user?['full_name'] as String? ?? 'Farm staff'),
+          if (controller.error case final error?) Text(error),
+          if (permissions.contains('feeding')) ...[
+            ListTile(
+              title: const Text('Assigned production units'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => AssignedUnitsPage(controller: controller),
+                ),
+              ),
+            ),
+            FilledButton(
+              onPressed: controller.pendingCount > 0 && !controller.syncing
+                  ? controller.syncPending
+                  : null,
+              child: Text('Sync pending records (${controller.pendingCount})'),
+            ),
+          ],
+          if (permissions.any((role) => role != 'feeding'))
+            const Text('Open the web portal for your other staff workspaces.'),
+        ],
+      ),
     );
   }
 }
@@ -104,15 +158,23 @@ class ApprovalPendingPage extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            Text('Account pending approval', style: Theme.of(context).textTheme.headlineSmall),
-            const Text('An AquaFarm administrator needs to approve your account.'),
+            Text(
+              'Account pending approval',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const Text(
+              'An AquaFarm administrator needs to approve your account.',
+            ),
             if (controller.error != null) Text(controller.error!),
             FilledButton(
               onPressed: controller.loading ? null : controller.checkApproval,
               child: const Text('Check approval status'),
             ),
             PhoneVerificationPanel(controller: controller),
-            TextButton(onPressed: controller.signOut, child: const Text('Sign out')),
+            TextButton(
+              onPressed: controller.signOut,
+              child: const Text('Sign out'),
+            ),
           ],
         ),
       ),
@@ -218,14 +280,17 @@ class _LoginPageState extends State<LoginPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Icon(Icons.waves, size: 44, color: Color(0xff146c56)),
+                        const Icon(
+                          Icons.waves,
+                          size: 44,
+                          color: Color(0xff146c56),
+                        ),
                         const SizedBox(height: 10),
                         Text(
                           'AquaFarm Manager',
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(fontWeight: FontWeight.w800),
                         ),
                         const Text(
                           'Ghana · Farm operations',
@@ -236,29 +301,49 @@ class _LoginPageState extends State<LoginPage> {
                           TextFormField(
                             controller: _name,
                             textCapitalization: TextCapitalization.words,
-                            decoration: const InputDecoration(labelText: 'Full name'),
-                            validator: (value) => (value?.trim().length ?? 0) < 2
+                            decoration: const InputDecoration(
+                              labelText: 'Full name',
+                            ),
+                            validator: (value) =>
+                                (value?.trim().length ?? 0) < 2
                                 ? 'Enter your name'
                                 : null,
                           ),
                         if (_register) const SizedBox(height: 12),
                         TextFormField(
                           controller: _email,
-                          keyboardType: _register ? TextInputType.emailAddress : TextInputType.text,
-                          autofillHints: [_register ? AutofillHints.email : AutofillHints.username],
-                          decoration: InputDecoration(labelText: _register ? 'Email' : 'Email or phone number'),
+                          keyboardType: _register
+                              ? TextInputType.emailAddress
+                              : TextInputType.text,
+                          autofillHints: [
+                            _register
+                                ? AutofillHints.email
+                                : AutofillHints.username,
+                          ],
+                          decoration: InputDecoration(
+                            labelText: _register
+                                ? 'Email'
+                                : 'Email or phone number',
+                          ),
                           validator: (value) => (value?.trim().isEmpty ?? true)
                               ? 'Enter your email or phone number'
-                              : _register && !value!.contains('@') ? 'Enter a valid email' : null,
+                              : _register && !value!.contains('@')
+                              ? 'Enter a valid email'
+                              : null,
                         ),
                         if (_register) ...[
                           const SizedBox(height: 12),
                           TextFormField(
                             controller: _phone,
                             keyboardType: TextInputType.phone,
-                            autofillHints: const [AutofillHints.telephoneNumber],
-                            decoration: const InputDecoration(labelText: 'Mobile phone number'),
-                            validator: (value) => (value?.trim().isEmpty ?? true)
+                            autofillHints: const [
+                              AutofillHints.telephoneNumber,
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: 'Mobile phone number',
+                            ),
+                            validator: (value) =>
+                                (value?.trim().isEmpty ?? true)
                                 ? 'Enter your mobile phone number'
                                 : null,
                           ),
@@ -268,26 +353,40 @@ class _LoginPageState extends State<LoginPage> {
                           controller: _password,
                           obscureText: !_showPassword,
                           autofillHints: [
-                            _register ? AutofillHints.newPassword : AutofillHints.password,
+                            _register
+                                ? AutofillHints.newPassword
+                                : AutofillHints.password,
                           ],
                           decoration: InputDecoration(
                             labelText: 'Password',
-                            helperText: _register ? 'At least 12 characters' : null,
+                            helperText: _register
+                                ? 'At least 12 characters'
+                                : null,
                             suffixIcon: IconButton(
-                              onPressed: () => setState(() => _showPassword = !_showPassword),
-                              icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                              onPressed: () => setState(
+                                () => _showPassword = !_showPassword,
+                              ),
+                              icon: Icon(
+                                _showPassword
+                                    ? Icons.visibility_off
+                                    : Icons.visibility,
+                              ),
                             ),
                           ),
-                          validator: (value) => value == null ||
+                          validator: (value) =>
+                              value == null ||
                                   value.length < (_register ? 12 : 1)
                               ? _register
-                                  ? 'Use at least 12 characters'
-                                  : 'Enter your password'
+                                    ? 'Use at least 12 characters'
+                                    : 'Enter your password'
                               : null,
                         ),
                         if (controller.error != null) ...[
                           const SizedBox(height: 12),
-                          _MessageCard(message: controller.error!, isError: true),
+                          _MessageCard(
+                            message: controller.error!,
+                            isError: true,
+                          ),
                         ],
                         const SizedBox(height: 18),
                         FilledButton(
@@ -296,18 +395,26 @@ class _LoginPageState extends State<LoginPage> {
                               ? const SizedBox(
                                   width: 20,
                                   height: 20,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
                                 )
                               : Text(_register ? 'Create account' : 'Sign in'),
                         ),
                         if (!_register)
                           TextButton(
-                            onPressed: controller.loading ? null : () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(builder: (_) => PasswordRecoveryPage(
-                                controller: controller,
-                                email: _email.text.contains('@') ? _email.text.trim() : '',
-                              )),
-                            ),
+                            onPressed: controller.loading
+                                ? null
+                                : () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => PasswordRecoveryPage(
+                                        controller: controller,
+                                        email: _email.text.contains('@')
+                                            ? _email.text.trim()
+                                            : '',
+                                      ),
+                                    ),
+                                  ),
                             child: const Text('Forgot password?'),
                           ),
                         TextButton(
@@ -315,16 +422,26 @@ class _LoginPageState extends State<LoginPage> {
                             _register = !_register;
                             controller.error = null;
                           }),
-                          child: Text(_register
-                              ? 'Already have an account? Sign in'
-                              : 'New to AquaFarm? Create an account'),
+                          child: Text(
+                            _register
+                                ? 'Already have an account? Sign in'
+                                : 'New to AquaFarm? Create an account',
+                          ),
                         ),
                         if (!_register)
                           TextButton(
-                            onPressed: controller.loading ? null : () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(builder: (_) => InstitutionSignIn(controller: controller)),
+                            onPressed: controller.loading
+                                ? null
+                                : () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => InstitutionSignIn(
+                                        controller: controller,
+                                      ),
+                                    ),
+                                  ),
+                            child: const Text(
+                              'Sign in as financial institution staff',
                             ),
-                            child: const Text('Sign in as financial institution staff'),
                           ),
                         const Divider(),
                         Text(
@@ -380,9 +497,12 @@ class _MobileHomeState extends State<MobileHome> {
           children: [
             Text('Settings', style: Theme.of(context).textTheme.titleLarge),
             OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => CollectionDepositsPage(controller: widget.controller),
-              )),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      CollectionDepositsPage(controller: widget.controller),
+                ),
+              ),
               icon: const Icon(Icons.account_balance_wallet_outlined),
               label: const Text('Recorded deposits'),
             ),
@@ -424,20 +544,26 @@ class _MobileHomeState extends State<MobileHome> {
   }
 
   void _showMessage(String message, {bool isError = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
-      content: Text(message),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
+        content: Text(message),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final pages = [
-      DashboardPage(controller: controller, onOpenFarms: () => setState(() => _index = 1)),
+      DashboardPage(
+        controller: controller,
+        onOpenFarms: () => setState(() => _index = 1),
+      ),
       FarmsPage(controller: controller),
       OperationsPage(controller: controller),
       ReportsPage(controller: controller),
+      FarmAssistantPage(controller: controller),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -449,10 +575,12 @@ class _MobileHomeState extends State<MobileHome> {
               icon: const Icon(Icons.agriculture),
               onSelected: (id) => controller.selectFarm(id),
               itemBuilder: (context) => controller.farms
-                  .map((farm) => PopupMenuItem<int>(
-                        value: farm['id'] as int,
-                        child: Text(farm['name'] as String),
-                      ))
+                  .map(
+                    (farm) => PopupMenuItem<int>(
+                      value: farm['id'] as int,
+                      child: Text(farm['name'] as String),
+                    ),
+                  )
                   .toList(),
             ),
           IconButton(
@@ -475,9 +603,11 @@ class _MobileHomeState extends State<MobileHome> {
           IconButton(
             tooltip: 'Assigned production units',
             icon: const Icon(Icons.assignment_outlined),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => AssignedUnitsPage(controller: controller),
-            )),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => AssignedUnitsPage(controller: controller),
+              ),
+            ),
           ),
           IconButton(
             tooltip: 'Settings',
@@ -567,10 +697,26 @@ class _MobileHomeState extends State<MobileHome> {
         selectedIndex: _index,
         onDestinationSelected: (value) => setState(() => _index = value),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Overview'),
-          NavigationDestination(icon: Icon(Icons.agriculture_outlined), label: 'Farms'),
-          NavigationDestination(icon: Icon(Icons.set_meal_outlined), label: 'Operations'),
-          NavigationDestination(icon: Icon(Icons.assessment_outlined), label: 'Reports'),
+          NavigationDestination(
+            icon: Icon(Icons.dashboard_outlined),
+            label: 'Overview',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.agriculture_outlined),
+            label: 'Farms',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.set_meal_outlined),
+            label: 'Operations',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.assessment_outlined),
+            label: 'Reports',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.chat_bubble_outline),
+            label: 'Assistant',
+          ),
         ],
       ),
     );
@@ -596,7 +742,10 @@ class DashboardPage extends StatelessWidget {
         icon: Icons.agriculture,
         title: 'Register your first farm',
         message: 'Add a farm and GPS location to start recording production.',
-        action: FilledButton(onPressed: onOpenFarms, child: const Text('Open farms')),
+        action: FilledButton(
+          onPressed: onOpenFarms,
+          child: const Text('Open farms'),
+        ),
       );
     }
     return RefreshIndicator(
@@ -604,7 +753,10 @@ class DashboardPage extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text(farm['name'] as String, style: Theme.of(context).textTheme.headlineSmall),
+          Text(
+            farm['name'] as String,
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
           Text('${farm['district']}, ${farm['region']} · ${farm['species']}'),
           const SizedBox(height: 16),
           GridView.count(
@@ -615,9 +767,21 @@ class DashboardPage extends StatelessWidget {
             crossAxisSpacing: 10,
             mainAxisSpacing: 10,
             children: [
-              _MetricCard(label: 'Active cycles', value: '${summary['active_cycles'] ?? 0}', icon: Icons.water),
-              _MetricCard(label: 'Live fish estimate', value: _format(summary['estimated_live_fish']), icon: Icons.set_meal),
-              _MetricCard(label: 'Estimated biomass', value: '${_format(summary['estimated_biomass_kg'])} kg', icon: Icons.scale),
+              _MetricCard(
+                label: 'Active cycles',
+                value: '${summary['active_cycles'] ?? 0}',
+                icon: Icons.water,
+              ),
+              _MetricCard(
+                label: 'Live fish estimate',
+                value: _format(summary['estimated_live_fish']),
+                icon: Icons.set_meal,
+              ),
+              _MetricCard(
+                label: 'Estimated biomass',
+                value: '${_format(summary['estimated_biomass_kg'])} kg',
+                icon: Icons.scale,
+              ),
               _MetricCard(
                 label: 'Feed remaining',
                 value: '${_format(summary['remaining_feed_kg'])} kg',
@@ -632,21 +796,29 @@ class DashboardPage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Production units', style: Theme.of(context).textTheme.titleMedium),
+                  Text(
+                    'Production units',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                   const SizedBox(height: 8),
                   if (controller.units.isEmpty)
                     const Text('No units registered for this farm.')
                   else
                     ...controller.units.map((unit) {
                       final unitCycles = controller.cycles
-                          .where((cycle) => cycle['unit_id'] == unit['id'] &&
-                              cycle['closed_at'] == null)
+                          .where(
+                            (cycle) =>
+                                cycle['unit_id'] == unit['id'] &&
+                                cycle['closed_at'] == null,
+                          )
                           .length;
                       return ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.water),
                         title: Text(unit['name'] as String),
-                        subtitle: Text('${unit['unit_type']} · $unitCycles active cycle(s)'),
+                        subtitle: Text(
+                          '${unit['unit_type']} · $unitCycles active cycle(s)',
+                        ),
                       );
                     }),
                 ],
@@ -709,7 +881,12 @@ class FarmsPage extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(child: Text('My farms', style: Theme.of(context).textTheme.headlineSmall)),
+            Expanded(
+              child: Text(
+                'My farms',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+            ),
             IconButton.filledTonal(
               tooltip: 'Register a farm',
               onPressed: () => _addFarm(context),
@@ -721,23 +898,27 @@ class FarmsPage extends StatelessWidget {
           const Card(
             child: Padding(
               padding: EdgeInsets.all(18),
-              child: Text('No farms yet. Add a farm and capture its GPS location.'),
+              child: Text(
+                'No farms yet. Add a farm and capture its GPS location.',
+              ),
             ),
           )
         else
-          ...controller.farms.map((item) => Card(
-                child: ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.agriculture)),
-                  title: Text(item['name'] as String),
-                  subtitle: Text(
-                    '${item['district']}, ${item['region']} · ${item['species']}',
-                  ),
-                  trailing: item['id'] == controller.selectedFarmId
-                      ? const Icon(Icons.check_circle, color: Color(0xff146c56))
-                      : const Icon(Icons.chevron_right),
-                  onTap: () => controller.selectFarm(item['id'] as int),
+          ...controller.farms.map(
+            (item) => Card(
+              child: ListTile(
+                leading: const CircleAvatar(child: Icon(Icons.agriculture)),
+                title: Text(item['name'] as String),
+                subtitle: Text(
+                  '${item['district']}, ${item['region']} · ${item['species']}',
                 ),
-              )),
+                trailing: item['id'] == controller.selectedFarmId
+                    ? const Icon(Icons.check_circle, color: Color(0xff146c56))
+                    : const Icon(Icons.chevron_right),
+                onTap: () => controller.selectFarm(item['id'] as int),
+              ),
+            ),
+          ),
         if (farm != null) ...[
           const SizedBox(height: 12),
           Row(
@@ -763,15 +944,17 @@ class FarmsPage extends StatelessWidget {
               ),
             )
           else
-            ...controller.units.map((unit) => Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.water),
-                    title: Text(unit['name'] as String),
-                    subtitle: Text(
-                      '${unit['unit_type']} · Evidence tag ${unit['evidence_tag'] ?? 'not assigned'}',
-                    ),
+            ...controller.units.map(
+              (unit) => Card(
+                child: ListTile(
+                  leading: const Icon(Icons.water),
+                  title: Text(unit['name'] as String),
+                  subtitle: Text(
+                    '${unit['unit_type']} · Evidence tag ${unit['evidence_tag'] ?? 'not assigned'}',
                   ),
-                )),
+                ),
+              ),
+            ),
         ],
       ],
     );
@@ -795,7 +978,8 @@ class _OperationsPageState extends State<OperationsPage> {
   @override
   void didUpdateWidget(covariant OperationsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller.selectedFarmId != widget.controller.selectedFarmId) {
+    if (oldWidget.controller.selectedFarmId !=
+        widget.controller.selectedFarmId) {
       _unitId = null;
       _cycleId = null;
     }
@@ -834,7 +1018,11 @@ class _OperationsPageState extends State<OperationsPage> {
     final farm = widget.controller.selectedFarm;
     if (unit == null || farm == null) return;
     if (activity != 'stocking' && _cycle == null) {
-      _snack(context, 'Stock fingerlings before recording this activity.', isError: true);
+      _snack(
+        context,
+        'Stock fingerlings before recording this activity.',
+        isError: true,
+      );
       return;
     }
     final body = await showDialog<Map<String, dynamic>>(
@@ -897,16 +1085,21 @@ class _OperationsPageState extends State<OperationsPage> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text('Daily operations', style: Theme.of(context).textTheme.headlineSmall),
+        Text(
+          'Daily operations',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
         const SizedBox(height: 12),
         DropdownButtonFormField<int>(
           initialValue: _effectiveUnitId,
           decoration: const InputDecoration(labelText: 'Production unit'),
           items: controller.units
-              .map((unit) => DropdownMenuItem<int>(
-                    value: unit['id'] as int,
-                    child: Text(unit['name'] as String),
-                  ))
+              .map(
+                (unit) => DropdownMenuItem<int>(
+                  value: unit['id'] as int,
+                  child: Text(unit['name'] as String),
+                ),
+              )
               .toList(),
           onChanged: (id) => setState(() {
             _unitId = id;
@@ -919,12 +1112,18 @@ class _OperationsPageState extends State<OperationsPage> {
             initialValue: _unitCycles.any((item) => item['id'] == _cycleId)
                 ? _cycleId
                 : _unitCycles.first['id'] as int,
-            decoration: const InputDecoration(labelText: 'Active production cycle'),
+            decoration: const InputDecoration(
+              labelText: 'Active production cycle',
+            ),
             items: _unitCycles
-                .map((item) => DropdownMenuItem<int>(
-                      value: item['id'] as int,
-                      child: Text('${item['species']} · stocked ${item['stocked_on']}'),
-                    ))
+                .map(
+                  (item) => DropdownMenuItem<int>(
+                    value: item['id'] as int,
+                    child: Text(
+                      '${item['species']} · stocked ${item['stocked_on']}',
+                    ),
+                  ),
+                )
                 .toList(),
             onChanged: (id) => setState(() => _cycleId = id),
           ),
@@ -979,7 +1178,8 @@ class _OperationsPageState extends State<OperationsPage> {
         ),
         const SizedBox(height: 8),
         const _InfoCard(
-          text: 'Every operation requires a new 15-second in-app video and a GPS reading. '
+          text:
+              'Every operation requires a new 15-second in-app video and a GPS reading. '
               'Records are saved locally and queued when the API is unavailable.',
         ),
       ],
@@ -1014,8 +1214,13 @@ class ReportsPage extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Farm reports', style: Theme.of(context).textTheme.headlineSmall),
-          Text('Generated from records for ${controller.selectedFarm!['name']}'),
+          Text(
+            'Farm reports',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          Text(
+            'Generated from records for ${controller.selectedFarm!['name']}',
+          ),
           const SizedBox(height: 12),
           _MetricCard(
             label: 'Estimated harvest',
@@ -1030,47 +1235,74 @@ class ReportsPage extends StatelessWidget {
             icon: Icons.payments_outlined,
           ),
           const SizedBox(height: 12),
-          Text('Harvest forecasts', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            'Harvest forecasts',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           if (forecasts.isEmpty)
-            const _InfoCard(text: 'No active cycles have a linked production plan.')
+            const _InfoCard(
+              text: 'No active cycles have a linked production plan.',
+            )
           else
-            ...forecasts.map((item) => Card(
-                  child: ListTile(
-                    title: Text('${item['unit_name']} · ${item['species']}'),
-                    subtitle: Text(
-                      '${item['expected_harvest_kg'] == null ? 'No weight estimate' : '${_format(item['expected_harvest_kg'])} kg'}'
-                      ' · date ${item['expected_harvest_on'] ?? 'unavailable'}',
-                    ),
+            ...forecasts.map(
+              (item) => Card(
+                child: ListTile(
+                  title: Text('${item['unit_name']} · ${item['species']}'),
+                  subtitle: Text(
+                    '${item['expected_harvest_kg'] == null ? 'No weight estimate' : '${_format(item['expected_harvest_kg'])} kg'}'
+                    ' · date ${item['expected_harvest_on'] ?? 'unavailable'}',
                   ),
-                )),
+                ),
+              ),
+            ),
           const SizedBox(height: 12),
-          Text('Cost and pricing estimates', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            'Cost and pricing estimates',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           if (pricing.isEmpty)
             const _InfoCard(text: 'No production plans are recorded yet.')
           else
-            ...pricing.map((item) => Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Plan #${item['plan_id']} · ${item['species']}',
-                            style: const TextStyle(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 8),
-                        Text('Projected cost ${_money(item['projected_cycle_total_cost_ghs'])}'),
-                        Text('Break-even ${_money(item['break_even_ghs_per_kg'])}/kg'),
-                        Text('Recommended ${_money(item['recommended_price_ghs_per_kg'])}/kg'),
-                        Text('Projected revenue ${_money(item['projected_revenue_ghs'])}'),
-                        Text('Projected profit ${_money(item['projected_profit_ghs'])}'),
-                        if (item['market_price_ghs_per_kg'] != null)
-                          Text('Market comparison ${_money(item['market_price_ghs_per_kg'])}/kg'),
-                      ],
-                    ),
+            ...pricing.map(
+              (item) => Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Plan #${item['plan_id']} · ${item['species']}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Projected cost ${_money(item['projected_cycle_total_cost_ghs'])}',
+                      ),
+                      Text(
+                        'Break-even ${_money(item['break_even_ghs_per_kg'])}/kg',
+                      ),
+                      Text(
+                        'Recommended ${_money(item['recommended_price_ghs_per_kg'])}/kg',
+                      ),
+                      Text(
+                        'Projected revenue ${_money(item['projected_revenue_ghs'])}',
+                      ),
+                      Text(
+                        'Projected profit ${_money(item['projected_profit_ghs'])}',
+                      ),
+                      if (item['market_price_ghs_per_kg'] != null)
+                        Text(
+                          'Market comparison ${_money(item['market_price_ghs_per_kg'])}/kg',
+                        ),
+                    ],
                   ),
-                )),
+                ),
+              ),
+            ),
           const SizedBox(height: 8),
           const _InfoCard(
-            text: 'Biomass, costs, harvest, revenue and profit are estimates from recorded data, '
+            text:
+                'Biomass, costs, harvest, revenue and profit are estimates from recorded data, '
                 'not audited or independently verified statements.',
           ),
         ],
@@ -1160,11 +1392,23 @@ class _FarmFormDialogState extends State<FarmFormDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextFormField(controller: _name, decoration: const InputDecoration(labelText: 'Farm name'), validator: _required),
+                TextFormField(
+                  controller: _name,
+                  decoration: const InputDecoration(labelText: 'Farm name'),
+                  validator: _required,
+                ),
                 const SizedBox(height: 10),
-                TextFormField(controller: _region, decoration: const InputDecoration(labelText: 'Region'), validator: _required),
+                TextFormField(
+                  controller: _region,
+                  decoration: const InputDecoration(labelText: 'Region'),
+                  validator: _required,
+                ),
                 const SizedBox(height: 10),
-                TextFormField(controller: _district, decoration: const InputDecoration(labelText: 'District'), validator: _required),
+                TextFormField(
+                  controller: _district,
+                  decoration: const InputDecoration(labelText: 'District'),
+                  validator: _required,
+                ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: _farmType,
@@ -1175,10 +1419,17 @@ class _FarmFormDialogState extends State<FarmFormDialog> {
                     DropdownMenuItem(value: 'tank', child: Text('Tank')),
                     DropdownMenuItem(value: 'mixed', child: Text('Mixed')),
                   ],
-                  onChanged: (value) => setState(() => _farmType = value ?? 'pond'),
+                  onChanged: (value) =>
+                      setState(() => _farmType = value ?? 'pond'),
                 ),
                 const SizedBox(height: 10),
-                TextFormField(controller: _species, decoration: const InputDecoration(labelText: 'Primary species'), validator: _required),
+                TextFormField(
+                  controller: _species,
+                  decoration: const InputDecoration(
+                    labelText: 'Primary species',
+                  ),
+                  validator: _required,
+                ),
                 const SizedBox(height: 14),
                 OutlinedButton.icon(
                   onPressed: _locating ? null : _captureGps,
@@ -1186,14 +1437,24 @@ class _FarmFormDialogState extends State<FarmFormDialog> {
                   label: Text(_locating ? 'Getting GPS…' : 'Capture farm GPS'),
                 ),
                 if (_locationError != null)
-                  Text(_locationError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  Text(
+                    _locationError!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 Row(
                   children: [
                     Expanded(
                       child: TextFormField(
                         controller: _latitude,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                        decoration: const InputDecoration(labelText: 'Latitude'),
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                          signed: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Latitude',
+                        ),
                         onChanged: (_) => _capturedByGps = false,
                       ),
                     ),
@@ -1201,29 +1462,42 @@ class _FarmFormDialogState extends State<FarmFormDialog> {
                     Expanded(
                       child: TextFormField(
                         controller: _longitude,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                        decoration: const InputDecoration(labelText: 'Longitude'),
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                          signed: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Longitude',
+                        ),
                         onChanged: (_) => _capturedByGps = false,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text('GPS is needed to verify operation videos against the farm location.'),
+                const Text(
+                  'GPS is needed to verify operation videos against the farm location.',
+                ),
               ],
             ),
           ),
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton(
           onPressed: () {
             if (!_formKey.currentState!.validate()) return;
             final latitude = double.tryParse(_latitude.text);
             final longitude = double.tryParse(_longitude.text);
             if ((latitude == null) != (longitude == null)) {
-              setState(() => _locationError = 'Enter both coordinates or leave both blank.');
+              setState(
+                () => _locationError =
+                    'Enter both coordinates or leave both blank.',
+              );
               return;
             }
             final body = <String, dynamic>{
@@ -1239,7 +1513,9 @@ class _FarmFormDialogState extends State<FarmFormDialog> {
               body['location_method'] = _capturedByGps ? 'gps' : 'manual';
               if (_capturedByGps) {
                 body['gps_accuracy_m'] = _accuracy;
-                body['gps_captured_at'] = DateTime.now().toUtc().toIso8601String();
+                body['gps_captured_at'] = DateTime.now()
+                    .toUtc()
+                    .toIso8601String();
               }
             }
             Navigator.pop(context, body);
@@ -1283,7 +1559,8 @@ class _UnitFormDialogState extends State<UnitFormDialog> {
             TextFormField(
               controller: _name,
               decoration: const InputDecoration(labelText: 'Unit name'),
-              validator: (value) => value == null || value.trim().length < 2 ? 'Required' : null,
+              validator: (value) =>
+                  value == null || value.trim().length < 2 ? 'Required' : null,
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
@@ -1299,19 +1576,28 @@ class _UnitFormDialogState extends State<UnitFormDialog> {
             const SizedBox(height: 10),
             TextFormField(
               controller: _capacity,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Capacity (m³, optional)'),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Capacity (m³, optional)',
+              ),
               validator: (value) {
                 if (value == null || value.isEmpty) return null;
                 final number = double.tryParse(value);
-                return number == null || number <= 0 ? 'Enter a positive capacity' : null;
+                return number == null || number <= 0
+                    ? 'Enter a positive capacity'
+                    : null;
               },
             ),
           ],
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton(
           onPressed: () {
             if (!_formKey.currentState!.validate()) return;
@@ -1350,8 +1636,10 @@ class _OperationFormDialogState extends State<OperationFormDialog> {
   int? _feedId;
   String? _error;
 
-  String _value(String key, [String fallback = '']) =>
-      _fields.putIfAbsent(key, () => TextEditingController(text: fallback)).text.trim();
+  String _value(String key, [String fallback = '']) => _fields
+      .putIfAbsent(key, () => TextEditingController(text: fallback))
+      .text
+      .trim();
 
   TextFormField _field(
     String key,
@@ -1368,21 +1656,28 @@ class _OperationFormDialogState extends State<OperationFormDialog> {
     );
     return TextFormField(
       controller: controller,
-      keyboardType: keyboardType ??
+      keyboardType:
+          keyboardType ??
           (decimal
               ? const TextInputType.numberWithOptions(decimal: true)
               : TextInputType.number),
       decoration: InputDecoration(labelText: label),
       validator: (value) {
-        if ((value == null || value.trim().isEmpty) && required) return 'Required';
+        if ((value == null || value.trim().isEmpty) && required) {
+          return 'Required';
+        }
         if (value == null || value.trim().isEmpty) return null;
         if (numeric &&
-            (decimal ? double.tryParse(value) == null : int.tryParse(value) == null)) {
+            (decimal
+                ? double.tryParse(value) == null
+                : int.tryParse(value) == null)) {
           return 'Enter a valid number';
         }
         if (numeric) {
           final number = decimal ? double.parse(value) : int.parse(value);
-          if (!number.isFinite || number <= 0) return 'Enter a value greater than zero';
+          if (!number.isFinite || number <= 0) {
+            return 'Enter a value greater than zero';
+          }
         }
         return null;
       },
@@ -1406,7 +1701,9 @@ class _OperationFormDialogState extends State<OperationFormDialog> {
         return {
           'species': _value('species'),
           'stocked_count': int.parse(_value('stocked_count')),
-          'initial_average_weight_g': double.parse(_value('initial_average_weight_g')),
+          'initial_average_weight_g': double.parse(
+            _value('initial_average_weight_g'),
+          ),
           'fingerling_supplier': _value('fingerling_supplier').isEmpty
               ? null
               : _value('fingerling_supplier'),
@@ -1426,13 +1723,19 @@ class _OperationFormDialogState extends State<OperationFormDialog> {
           if (value.isEmpty) continue;
           final weight = double.tryParse(value);
           if (weight == null) {
-            setState(() => _error = 'Enter numeric fish weights separated by spaces or commas.');
+            setState(
+              () => _error =
+                  'Enter numeric fish weights separated by spaces or commas.',
+            );
             return null;
           }
           weights.add(weight);
         }
-        if (weights.isEmpty || weights.any((weight) => !weight.isFinite || weight <= 0)) {
-          setState(() => _error = 'Enter one or more positive fish weights in grams.');
+        if (weights.isEmpty ||
+            weights.any((weight) => !weight.isFinite || weight <= 0)) {
+          setState(
+            () => _error = 'Enter one or more positive fish weights in grams.',
+          );
           return null;
         }
         return {
@@ -1456,14 +1759,18 @@ class _OperationFormDialogState extends State<OperationFormDialog> {
           if (value.isNotEmpty) {
             final reading = double.tryParse(value);
             if (reading == null || !reading.isFinite) {
-              setState(() => _error = 'Enter valid finite water-quality measurements.');
+              setState(
+                () => _error = 'Enter valid finite water-quality measurements.',
+              );
               return null;
             }
             body[key] = reading;
           }
         }
         if (body.length <= 2) {
-          setState(() => _error = 'Enter at least one water-quality measurement.');
+          setState(
+            () => _error = 'Enter at least one water-quality measurement.',
+          );
           return null;
         }
         return body;
@@ -1498,24 +1805,69 @@ class _OperationFormDialogState extends State<OperationFormDialog> {
     switch (widget.activity) {
       case 'stocking':
         fields.addAll([
-          _field('species', 'Species', initial: widget.farm['species'] as String? ?? 'Tilapia', keyboardType: TextInputType.text, numeric: false),
+          _field(
+            'species',
+            'Species',
+            initial: widget.farm['species'] as String? ?? 'Tilapia',
+            keyboardType: TextInputType.text,
+            numeric: false,
+          ),
           _field('stocked_count', 'Fingerling quantity'),
-          _field('initial_average_weight_g', 'Initial average weight (g)', decimal: true),
-          _field('fingerling_supplier', 'Supplier (optional)', required: false, keyboardType: TextInputType.text, numeric: false),
-          _field('stocked_on', 'Stocking date (YYYY-MM-DD)', initial: today, keyboardType: TextInputType.datetime, numeric: false),
+          _field(
+            'initial_average_weight_g',
+            'Initial average weight (g)',
+            decimal: true,
+          ),
+          _field(
+            'fingerling_supplier',
+            'Supplier (optional)',
+            required: false,
+            keyboardType: TextInputType.text,
+            numeric: false,
+          ),
+          _field(
+            'stocked_on',
+            'Stocking date (YYYY-MM-DD)',
+            initial: today,
+            keyboardType: TextInputType.datetime,
+            numeric: false,
+          ),
         ]);
         break;
       case 'mortality':
         fields.addAll([
           _field('dead_count', 'Number of fish dead'),
-          _field('cause', 'Suspected cause (optional)', required: false, keyboardType: TextInputType.text, numeric: false),
-          _field('observed_on', 'Date (YYYY-MM-DD)', initial: today, keyboardType: TextInputType.datetime, numeric: false),
+          _field(
+            'cause',
+            'Suspected cause (optional)',
+            required: false,
+            keyboardType: TextInputType.text,
+            numeric: false,
+          ),
+          _field(
+            'observed_on',
+            'Date (YYYY-MM-DD)',
+            initial: today,
+            keyboardType: TextInputType.datetime,
+            numeric: false,
+          ),
         ]);
         break;
       case 'growth':
         fields.addAll([
-          _field('weights_g', 'Individual sample weights (g)', keyboardType: TextInputType.text, numeric: false),
-          _field('sampled_on', 'Sample date (YYYY-MM-DD)', initial: today, keyboardType: TextInputType.datetime, numeric: false),
+          _field(
+            'weights_g',
+            'Individual sample weights (g)',
+            keyboardType: TextInputType.text,
+            numeric: false,
+          ),
+          _field(
+            'sampled_on',
+            'Sample date (YYYY-MM-DD)',
+            initial: today,
+            keyboardType: TextInputType.datetime,
+            numeric: false,
+          ),
           const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text('Separate weights with spaces or commas.'),
@@ -1524,42 +1876,78 @@ class _OperationFormDialogState extends State<OperationFormDialog> {
         break;
       case 'water_quality':
         fields.addAll([
-          _field('temperature_c', 'Temperature (°C)', required: false, decimal: true),
-          _field('dissolved_oxygen_mg_l', 'Dissolved oxygen (mg/L)', required: false, decimal: true),
+          _field(
+            'temperature_c',
+            'Temperature (°C)',
+            required: false,
+            decimal: true,
+          ),
+          _field(
+            'dissolved_oxygen_mg_l',
+            'Dissolved oxygen (mg/L)',
+            required: false,
+            decimal: true,
+          ),
           _field('ph', 'pH', required: false, decimal: true),
-          _field('ammonia_mg_l', 'Ammonia (mg/L)', required: false, decimal: true),
-          _field('nitrite_mg_l', 'Nitrite (mg/L)', required: false, decimal: true),
+          _field(
+            'ammonia_mg_l',
+            'Ammonia (mg/L)',
+            required: false,
+            decimal: true,
+          ),
+          _field(
+            'nitrite_mg_l',
+            'Nitrite (mg/L)',
+            required: false,
+            decimal: true,
+          ),
         ]);
         break;
       case 'feeding':
-        if (widget.feeds.isNotEmpty) _feedId ??= widget.feeds.first['id'] as int;
+        if (widget.feeds.isNotEmpty) {
+          _feedId ??= widget.feeds.first['id'] as int;
+        }
         fields.addAll([
           if (widget.feeds.isEmpty)
-            const Text('Add a feed product using the web inventory page before recording feeding.')
+            const Text(
+              'Add a feed product using the web inventory page before recording feeding.',
+            )
           else
             DropdownButtonFormField<int>(
               initialValue: _feedId,
               decoration: const InputDecoration(labelText: 'Feed product'),
               items: widget.feeds
-                  .map((feed) => DropdownMenuItem<int>(
-                        value: feed['id'] as int,
-                        child: Text('${feed['name']} · ${_format(feed['stock_kg'])} kg'),
-                      ))
+                  .map(
+                    (feed) => DropdownMenuItem<int>(
+                      value: feed['id'] as int,
+                      child: Text(
+                        '${feed['name']} · ${_format(feed['stock_kg'])} kg',
+                      ),
+                    ),
+                  )
                   .toList(),
               onChanged: (value) => setState(() => _feedId = value),
             ),
           _field('quantity_kg', 'Actual feed quantity (kg)', decimal: true),
-          _field('fed_on', 'Feeding date (YYYY-MM-DD)', initial: today, keyboardType: TextInputType.datetime, numeric: false),
+          _field(
+            'fed_on',
+            'Feeding date (YYYY-MM-DD)',
+            initial: today,
+            keyboardType: TextInputType.datetime,
+            numeric: false,
+          ),
         ]);
         break;
     }
-    fields.add(_field(
-      'notes',
-      'Notes (optional)',
-      required: false,
-      keyboardType: TextInputType.multiline,
-      numeric: false,
-    ));
+    fields.add(
+      _field(
+        'notes',
+        'Notes (optional)',
+        required: false,
+        keyboardType: TextInputType.multiline,
+        numeric: false,
+      ),
+    );
     return AlertDialog(
       title: Text(title),
       content: SizedBox(
@@ -1570,14 +1958,21 @@ class _OperationFormDialogState extends State<OperationFormDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ...fields.map((field) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: field,
-                    )),
+                ...fields.map(
+                  (field) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: field,
+                  ),
+                ),
                 if (_error != null)
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -1585,7 +1980,10 @@ class _OperationFormDialogState extends State<OperationFormDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton(
           onPressed: () {
             final body = _buildBody();
@@ -1611,18 +2009,29 @@ class _MessageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = isError ? Theme.of(context).colorScheme.error : const Color(0xff146c56);
+    final color = isError
+        ? Theme.of(context).colorScheme.error
+        : const Color(0xff146c56);
     return Card(
-      color: isError ? Theme.of(context).colorScheme.errorContainer : const Color(0xffe5f4ec),
+      color: isError
+          ? Theme.of(context).colorScheme.errorContainer
+          : const Color(0xffe5f4ec),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            Icon(isError ? Icons.error_outline : Icons.check_circle_outline, color: color),
+            Icon(
+              isError ? Icons.error_outline : Icons.check_circle_outline,
+              color: color,
+            ),
             const SizedBox(width: 8),
             Expanded(child: Text(message)),
             if (onDismiss != null)
-              IconButton(onPressed: onDismiss, icon: const Icon(Icons.close), visualDensity: VisualDensity.compact),
+              IconButton(
+                onPressed: onDismiss,
+                icon: const Icon(Icons.close),
+                visualDensity: VisualDensity.compact,
+              ),
           ],
         ),
       ),
@@ -1631,7 +2040,11 @@ class _MessageCard extends StatelessWidget {
 }
 
 class _MetricCard extends StatelessWidget {
-  const _MetricCard({required this.label, required this.value, required this.icon});
+  const _MetricCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
 
   final String label;
   final String value;
@@ -1647,7 +2060,11 @@ class _MetricCard extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Icon(icon, color: const Color(0xff146c56)),
-            Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+            Text(
+              value,
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
             Text(label, style: Theme.of(context).textTheme.bodySmall),
           ],
         ),
@@ -1702,10 +2119,7 @@ class _InfoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       color: const Color(0xffedf5f0),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Text(text),
-      ),
+      child: Padding(padding: const EdgeInsets.all(14), child: Text(text)),
     );
   }
 }
@@ -1736,10 +2150,7 @@ class _EmptyState extends StatelessWidget {
             Text(title, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 6),
             Text(message, textAlign: TextAlign.center),
-            if (action != null) ...[
-              const SizedBox(height: 16),
-              action!,
-            ],
+            if (action != null) ...[const SizedBox(height: 16), action!],
           ],
         ),
       ),
@@ -1759,8 +2170,10 @@ String _money(Object? value) {
 }
 
 void _snack(BuildContext context, String message, {bool isError = false}) {
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-    backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
-    content: Text(message),
-  ));
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
+      content: Text(message),
+    ),
+  );
 }

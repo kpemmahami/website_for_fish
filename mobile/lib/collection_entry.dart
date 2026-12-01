@@ -46,7 +46,8 @@ class _CollectionEntryState extends State<CollectionEntry> {
   void dispose() {
     _amount.dispose();
     final clip = _clip;
-    if (clip != null) File(clip.videoPath).delete().ignore();
+    // While saving, _save owns cleanup until the queue accepts the clip.
+    if (clip != null && !_busy) File(clip.videoPath).delete().ignore();
     super.dispose();
   }
 
@@ -97,21 +98,24 @@ class _CollectionEntryState extends State<CollectionEntry> {
         'captured_at': clip.capturedAt,
         'device_recorded_at': clip.deviceRecordedAt,
       });
-      _clip = null;
-      if (mounted) Navigator.of(context).pop(true);
     } on Object catch (error) {
       if (mounted) {
         setState(() {
           _busy = false;
           _error = error.toString();
         });
+      } else {
+        File(clip.videoPath).delete().ignore();
       }
+      return;
     }
+    _clip = null;
+    if (mounted) Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_busy || _clip == null,
+    canPop: !_busy,
     child: Scaffold(
       backgroundColor: const Color(0xffedf6f4),
       appBar: AppBar(
@@ -170,6 +174,13 @@ class _CollectionEntryState extends State<CollectionEntry> {
             )
           else
             const Text('Confirmation video captured'),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'Sync as soon as you reconnect. The video must upload within '
+              '24 hours of recording.',
+            ),
+          ),
           if (_error != null) Text(_error!),
           FilledButton(
             onPressed: _clip == null || _busy ? null : _save,

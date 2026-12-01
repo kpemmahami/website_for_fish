@@ -5,7 +5,7 @@ import {ErrorNotice} from './apiErrors';
 
 type Row=Record<string,any>;
 type Props={api:(path:string,init?:RequestInit)=>Promise<Response>,load:(path:string,body?:Row,method?:string)=>Promise<any>,
- download:(path:string,name:string)=>Promise<void>,farmId:number|null,initial?:View,onBusinessChange:()=>void};
+ download:(path:string,name:string)=>Promise<void>,farmId:number|null,initial?:View,onBusinessChange:()=>void,onStaffManagement?:()=>void};
 const sections=[
  ['batches','Start Processing Batch','Allocate fish, record methods and complete the batch.'],
  ['raw','Raw Fish Purchases','Manage suppliers, raw lots and supplier balances.'],
@@ -66,7 +66,7 @@ function PaymentFields(){
 }
 const payment=(d:FormData)=>({paid_on:str(d,'paid_on'),amount_ghs:str(d,'amount_ghs'),method:str(d,'method'),reference:opt(d,'reference')});
 
-export function ProcessingWorkspace({load,api,download,farmId,initial,onBusinessChange}:Props){
+export function ProcessingWorkspace({load,api,download,farmId,initial,onBusinessChange,onStaffManagement}:Props){
  const [page,setPage]=useState<View>(initial??'overview');
  const [business,setBusiness]=useState<Row|null>(null);
  const [data,setData]=useState<Row|null>(null);
@@ -139,7 +139,7 @@ export function ProcessingWorkspace({load,api,download,farmId,initial,onBusiness
   </select></label>
  </>,'Save business settings');
  if(!business)return error?<ErrorNotice message={error} retry={()=>void refresh().catch(()=>setError('Unable to load the processing workspace.'))}/>:<p role="status">Loading processing workspace…</p>;
- if(!data)return <>{error&&<ErrorNotice message={error}/>}<p>Enable fish processing for your business. Processor-only businesses can purchase fish and sell finished products without a farm or stocking cycle.</p>{settings}</>;
+ if(!data)return <>{error&&<ErrorNotice message={error}/>}<p>{business.is_owner===false?'Ask the farm owner to enable processing.':'Enable fish processing for your business. Processor-only businesses can purchase fish and sell finished products without a farm or stocking cycle.'}</p>{settings}</>;
  const batches:Row[]=data.batches, lots:Row[]=data.lots, purchases:Row[]=data.raw_lots, expenses:Row[]=data.expenses, sales:Row[]=data.sales;
  const batchChoices:[number,string][]=batches.map(row=>[row.id,row.reference+' · '+row.method]);
  const lotChoices:[number,string][]=lots.map(row=>[row.id,row.reference+' · '+row.product]);
@@ -164,13 +164,13 @@ export function ProcessingWorkspace({load,api,download,farmId,initial,onBusiness
     ['Raw fish available',num(purchases.reduce((sum,row)=>sum+Number(row.available_kg),0))+' kg'],
     ['Awaiting release',batches.filter(row=>['quality_review','packaged','held'].includes(row.status)).length],
     ['Released packages',lots.filter(row=>row.status==='released').reduce((sum,row)=>sum+row.available_units,0)],
-    ['Processed sales',money(sales.reduce((sum,row)=>sum+row.total_ghs,0))],
-    ['Recorded batch costs',money(batches.reduce((sum,row)=>sum+row.cost.total_cost_ghs,0))],
+    ...(may('sales.manage')||may('processing_reports.view')?[['Processed sales',money(sales.reduce((sum,row)=>sum+row.total_ghs,0))]]:[]),
+    ...(may('pricing.view')||may('sales.manage')||may('processing_reports.view')?[['Recorded batch costs',money(batches.reduce((sum,row)=>sum+row.cost.total_cost_ghs,0))],
+     ['Finished inventory value',lots.some(row=>row.inventory_value_ghs==null)?'Incomplete':money(lots.reduce((sum,row)=>sum+Number(row.inventory_value_ghs),0))]]:[]),
     ['Recorded waste and spoilage',num(batches.reduce((sum,row)=>sum+Number(row.mass_balance.waste_kg||0)+Number(row.mass_balance.spoilage_kg||0),0))+' kg'],
-    ['Finished inventory value',lots.some(row=>row.inventory_value_ghs==null)?'Incomplete':money(lots.reduce((sum,row)=>sum+Number(row.inventory_value_ghs),0))],
    ] as const).map(([name,value])=><div className="stat" key={name}><small>{name}</small><strong>{value}</strong></div>)}</div>
-   <div className="production-grid">{sections.filter(([key])=>key==='staff'?business.is_owner:!pagePermission[key]||may(pagePermission[key]!)).map(([key,title,description])=><button type="button" className="production-card" key={key} onClick={()=>go(key)}>
-    <strong>{title}</strong><span>{description}</span></button>)}</div>
+   <div className="production-grid">{sections.filter(([key])=>key==='staff'?business.is_owner:!pagePermission[key]||may(pagePermission[key]!)).map(([key,title,description])=><button type="button" className="production-card" key={key} onClick={()=>key==='staff'&&onStaffManagement?onStaffManagement():go(key)}>
+    <strong>{title}</strong><span>{key==='staff'&&onStaffManagement?'Create accounts and assign access in Staff Management.':description}</span></button>)}</div>
    {settings&&<details><summary>Business settings</summary>{settings}</details>}
   </>}
   {page==='staff'&&business.is_owner&&<>

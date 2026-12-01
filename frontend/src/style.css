@@ -70,6 +70,7 @@
 .app-error-notice > span { flex: 1; } .app-error-notice > button { font-size: 13px; margin-left: 0; } .app-error-notice > svg { flex-shrink: 0; }
 .pricing-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:12px; } .pricing-summary dt { color:#526e63; font-size:12px; } .pricing-summary dd { margin:4px 0 0; font-weight:700; }
 .report-filters fieldset { min-width:0; border:1px solid #dce8e2; border-radius:8px; }
+.staff-feeding-fields { min-width:0; margin:0; padding:0; border:0; }
 .report-filters .farmactions { align-items:center; }
 @media print {
  body.printing-complete-farm .shell * { visibility:hidden; }

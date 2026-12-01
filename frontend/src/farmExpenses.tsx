@@ -12,9 +12,9 @@ const readFile=(file:File)=>new Promise<string>((resolve,reject)=>{
  reader.readAsDataURL(file);
 });
 
-export function FarmExpenses({farmId,units,cycles,load,download,onSaved,refreshKey,chart}:{farmId:number,units:Row[],cycles:Row[],load:Load,download:(path:string,name:string)=>Promise<void>,onSaved:()=>Promise<void>,refreshKey:unknown,chart:(title:string,data:Row[])=>React.ReactNode}){
+export function FarmExpenses({farmId,units,cycles,load,download,onSaved,refreshKey,chart,canRecord=true,canApprove=true}:{farmId:number,units:Row[],cycles:Row[],load:Load,download:(path:string,name:string)=>Promise<void>,onSaved:()=>Promise<void>,refreshKey:unknown,chart:(title:string,data:Row[])=>React.ReactNode,canRecord?:boolean,canApprove?:boolean}){
  const root='/farms/'+farmId+'/expenses';
- const [tab,setTab]=useState('Record Expense');
+ const [tab,setTab]=useState(canRecord?'Record Expense':'Expense History');
  const [records,setRecords]=useState<Row|null>(null);
  const [form,setForm]=useState<Row>({occurred_on:today(),classification:'operating',method:'cash',paid_on:today()});
  const [files,setFiles]=useState<File[]>([]);
@@ -63,11 +63,11 @@ export function FarmExpenses({farmId,units,cycles,load,download,onSaved,refreshK
  }
  return <section className="panel">
   <h2>Farm Expenses</h2>
-  <div className="farmactions workspace-tabs">{['Record Expense','Expense History','Receipts and Evidence','Expense Reports'].map(label=><button type="button" className="outline" key={label} aria-pressed={tab===label} onClick={()=>{setTab(label);setError('')}}>{label}</button>)}</div>
+  <div className="farmactions workspace-tabs">{[...(canRecord?['Record Expense']:[]),'Expense History','Receipts and Evidence','Expense Reports'].map(label=><button type="button" className="outline" key={label} aria-pressed={tab===label} onClick={()=>{setTab(label);setError('')}}>{label}</button>)}</div>
   {error&&<p className="alert" role="alert">{error}</p>}
   {notice&&<p className="success" role="status">{notice}</p>}
   {!records&&!error&&<p role="status">Loading farm expenses…</p>}
-  {tab==='Record Expense'&&records&&<form className="farmform" onSubmit={save}>
+  {canRecord&&tab==='Record Expense'&&records&&<form className="farmform" onSubmit={save}>
    <p className="muted">Record feed purchases in Inventory. Record loan principal repayments in Loan Management.</p>
    {field('occurred_on','Expense date','date',{required:true,max:today()})}
    <label className="field"><span>Category</span><select value={form.category??''} required onChange={event=>setForm({...form,category:event.target.value})}><option value="">Choose a category</option>{records.categories.map((name:string)=><option key={name}>{name}</option>)}</select></label>
@@ -106,9 +106,9 @@ export function FarmExpenses({farmId,units,cycles,load,download,onSaved,refreshK
     <p>{detail.notes}</p><p>Expense {ghs(detail.amount_ghs)} | Paid {ghs(detail.paid_ghs)} | Outstanding {ghs(detail.outstanding_ghs)}</p>
     {detail.exception_reason&&<p>Receipt exception: {detail.exception_reason}</p>}
     {detail.attachments.map((file:Row)=><button type="button" key={file.id} className="outline small" onClick={()=>void download(root+'/'+detail.id+'/attachments/'+file.id,'receipt-'+file.id+'.'+({'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg','image/webp':'webp'}[String(file.media_type)]??'bin'))}>Download receipt #{file.id}</button>)}
-    {detail.review_status!=='approved'&&<button type="button" className="outline" disabled={busy} onClick={()=>{const reason=window.prompt('Approval reason');if(reason?.trim())void update('/'+detail.id+'/approve',{reason},'Expense approved.')}}>Approve expense</button>}
+    {canApprove&&detail.review_status!=='approved'&&<button type="button" className="outline" disabled={busy} onClick={()=>{const reason=window.prompt('Approval reason');if(reason?.trim())void update('/'+detail.id+'/approve',{reason},'Expense approved.')}}>Approve expense</button>}
     {detail.payments.map((item:Row)=><p className="item" key={item.id}>{item.paid_on} | {ghs(item.amount_ghs)} | {item.method.replaceAll('_',' ')} | {item.reference??'No reference'}</p>)}
-    {detail.outstanding_ghs>0&&<form className="farmform" onSubmit={event=>{event.preventDefault();void update('/'+detail.id+'/payments',payment,'Supplier payment recorded.')}}>
+    {canRecord&&detail.outstanding_ghs>0&&<form className="farmform" onSubmit={event=>{event.preventDefault();void update('/'+detail.id+'/payments',payment,'Supplier payment recorded.')}}>
      <label className="field"><span>Payment date</span><input type="date" required min={detail.occurred_on} max={today()} value={payment.paid_on} onChange={event=>setPayment({...payment,paid_on:event.target.value})}/></label>
      <label className="field"><span>Amount (GH₵)</span><input type="number" required min=".01" step=".01" max={detail.outstanding_ghs} value={payment.amount_ghs??''} onChange={event=>setPayment({...payment,amount_ghs:event.target.value})}/></label>
      <label className="field"><span>Method</span><select value={payment.method} onChange={event=>setPayment({...payment,method:event.target.value})}>{paymentMethods.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>

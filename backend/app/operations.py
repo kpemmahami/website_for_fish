@@ -258,7 +258,13 @@ class PopulationOut(BaseModel):
 
 
 def owned_unit(farm_id: int, unit_id: int, user: User, db: Session):
-    owned_farm(farm_id, user, db)
+    if user.account_type == 'farm_staff':
+        from .farm_staff import staff_can
+
+        if not staff_can(db, user, farm_id, 'production'):
+            raise HTTPException(404, 'Production unit not found')
+    else:
+        owned_farm(farm_id, user, db)
     unit = db.scalar(select(ProductionUnit).where(ProductionUnit.id == unit_id,
                 ProductionUnit.farm_id == farm_id, ProductionUnit.is_active.is_(True)))
     if unit is None:
@@ -560,6 +566,10 @@ def has_supervisor_access(farm_id: int, user: User, db: Session) -> bool:
         raise HTTPException(404, 'Farm not found')
     if farm.owner_id == user.id:
         return True
+    if user.account_type == 'farm_staff':
+        from .farm_staff import staff_can
+
+        return staff_can(db, user, farm_id, 'supervisor')
     return db.scalar(select(FarmSupervisor.id).where(
         FarmSupervisor.farm_id == farm_id,
         FarmSupervisor.user_id == user.id,

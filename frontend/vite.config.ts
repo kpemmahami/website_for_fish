@@ -5,6 +5,15 @@ export default defineConfig(({mode}) => {
   const localTest = mode === 'local-test';
   return {
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'react-runtime': ['react', 'react-dom/client'],
+          },
+        },
+      },
+    },
     server: {
       host: '127.0.0.1',
       port: localTest ? 5174 : 5173,
