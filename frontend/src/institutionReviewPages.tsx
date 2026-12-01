@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react';
+import {ArrowUpRight, Building2, CirclePlus, History, ShieldCheck} from 'lucide-react';
 
 const views = [
   ['pending', 'Pending institution approvals'],
@@ -14,6 +15,7 @@ export interface Institution {
   status: string;
   institution_type: string;
   registration_number: string;
+  owner_user_id?: number;
 }
 
 const awaitingDecision = (status: string) => ['pending', 'under_review', 'more_info_required'].includes(status);
@@ -32,13 +34,17 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState('recent');
   const pageSize = 25;
-  if (view === 'institutions') return <section className="panel">
-    <h2>Financial institution management</h2>
-    <div className="farmactions">
-      <a className="primary" href="#admin/institutions/register">Register financial institution</a>
-      <a className="outline" href="#admin/institutions/history">Approval history</a>
-      {views.map(([key, label]) => <a key={key} className="outline" href={'#admin/institutions/'+key}>
-        {label} ({rows.filter(row => belongs(row.status, key)).length})
+  if (view === 'institutions') return <section className="panel institution-panel">
+    <div className="institution-panel-heading">
+      <h2>Financial institution management</h2>
+      <div className="institution-actions">
+        <a className="primary" href="#admin/institutions/register"><CirclePlus size={17} aria-hidden="true"/>Register financial institution</a>
+        <a className="outline" href="#admin/institutions/history"><History size={16} aria-hidden="true"/>Approval history</a>
+      </div>
+    </div>
+    <div className="institution-shortcuts">
+      {views.map(([key, label]) => <a key={key} href={'#admin/institutions/'+key}>
+        <span>{label} ({rows.filter(row => belongs(row.status, key)).length})</span><ArrowUpRight size={17} aria-hidden="true"/>
       </a>)}
     </div>
   </section>;
@@ -49,7 +55,7 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
       (row.name+' '+row.registration_number).toLowerCase().includes(search.trim().toLowerCase()));
     if (sort === 'name') matches.sort((a, b) => a.name.localeCompare(b.name));
     const currentPage = Math.min(page, Math.max(0, Math.ceil(matches.length / pageSize) - 1));
-    return <section className="panel">
+    return <section className="panel institution-panel">
       <h2>{list[1]}</h2>
       <label className="field"><span>Search institutions</span>
         <input type="search" value={search} onChange={e => {setSearch(e.target.value);setPage(0)}}/>
@@ -60,14 +66,16 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
           <option value="name">Institution name</option>
         </select>
       </label>
-      {matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(row => <div className="item" key={row.id}>
-        <b>{row.name}</b>
-        <p>{row.institution_type} · {row.registration_number} · {statusLabel(row.status)}</p>
-        <div className="row-actions">
+      {matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(row => <div className="institution-directory-row" key={row.id}>
+        <div className="institution-identity"><Building2 size={20} aria-hidden="true"/><div><b>{row.name}</b>
+          <p>{row.institution_type} · {row.registration_number}</p><span className="institution-status" data-status={row.status}>{statusLabel(row.status)}</span></div></div>
+        <div className="institution-actions">
+          {owner && row.owner_user_id != null && <a className="primary" href={`#admin/accounts/details/${row.owner_user_id}`}>
+            <ShieldCheck size={17} aria-hidden="true"/>Manage account access</a>}
           <a className="outline small" href={'#admin/institutions/details/'+row.id}>View details</a>
           {(awaitingDecision(row.status) || (owner && ['verified','suspended'].includes(row.status))) &&
             <a className="outline small" href={'#admin/institutions/review/'+row.id}>
-              {awaitingDecision(row.status) ? 'Review' : 'Manage account'}
+              {awaitingDecision(row.status) ? 'Review application' : 'Review institution status'}
             </a>}
         </div>
       </div>)}
@@ -93,7 +101,7 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
     if (owner && row.status === 'verified') actions.suspended = 'Suspend';
     if (owner && row.status === 'suspended') actions.verified = 'Reactivate';
   }
-  return <section className="panel">
+  return <section className="panel institution-panel">
     <h2>{route[1] === 'review' ? 'Review institution' : 'Institution details'}</h2>
     <h3>{row.name}</h3>
     <dl>
@@ -101,11 +109,14 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
       <dt>Registration reference</dt><dd>{row.registration_number}</dd>
       <dt>Status</dt><dd>{statusLabel(row.status)}</dd>
     </dl>
+    <div className="institution-actions">
     <a className="outline" href={'#admin/institutions/history/'+row.id}>View approval history</a>
-    {owner && <div className="row-actions">
-      <a className="outline" href="#admin/accounts/all">Manage user account access</a>
+    {owner && <>
+      <a className="primary" href={row.owner_user_id != null ? `#admin/accounts/details/${row.owner_user_id}` : '#admin/accounts/all'}>
+        <ShieldCheck size={17} aria-hidden="true"/>Manage user account access</a>
       <a className="outline" href="#admin/accounts/pending">Open pending account setup</a>
-    </div>}
+    </>}
+    </div>
     <div className="row-actions">{Object.entries(actions).map(([status, label]) =>
       <button key={status} type="button" className="outline" disabled={busy} onClick={() => {
         const reason = window.prompt('Enter a reason for this decision.');

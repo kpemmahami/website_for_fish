@@ -36,6 +36,7 @@ import React, {useEffect,useState,useCallback,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Waves, LayoutDashboard, Fish, Wallet, Landmark, FileDown, LogOut, RefreshCw, CheckCircle2, AlertTriangle, PlusCircle, Building2, Sprout, Pencil, Archive, X, LocateFixed, Camera, RotateCcw, ChevronDown, ArrowLeft, CalendarDays, ClipboardList, Droplets, TrendingUp, Package, LifeBuoy, ShoppingBasket, Users, Settings, Eye, EyeOff} from 'lucide-react';
 import './style.css';
+import './institutionPortal.css';
 
 type Obj = Record<string, any>;
 type Page = 'overview'|'farms'|'units'|'production'|'finance'|'reports'|'lender'|'admin'|'sales'|'inventory'|'staff'|'settings'|'expenses'|'history'|'processing'|'collections'|'disbursements'|'assistant';
@@ -2260,8 +2261,8 @@ function App(){
  </>}
  {page==='lender'&&<>
   {lenderSection&&<a className="outline" href="#institution">Back to institution dashboard</a>}
-  {!lenderSection&&<div className="twocol">
-   <section className="panel">
+  {!lenderSection&&<div className="institution-workspace">
+   <section className="panel institution-panel">
     <h2>My financial institutions</h2>
     {mine.length>0?<label className="field"><span>Institution workspace</span><select value={institutionId??''} onChange={e=>{setInstitutionId(Number(e.target.value));setSelectedApp(null);setSelectedLoan(null)}}>{mine.map(i=><option key={i.id} value={i.id}>{i.name} ({i.status})</option>)}</select></label>:<p className="empty">No institution memberships found.</p>}
     {selectedInstitution?.status==='pending'&&<div className="infobox">This institution is awaiting platform administrator verification. Lending features will become available after approval.</div>}
@@ -2274,14 +2275,21 @@ function App(){
     <p className="footnote">New institutions require platform administrator verification before lender operations.</p>
     </div>}
    </section>
-   {selectedInstitution?.status==='verified'&&<section className="panel">
+   {selectedInstitution?.status==='verified'&&<section className="panel institution-panel">
     <h2>Loan portfolio dashboard</h2>
-    <div className="farmactions" aria-label="Institution activities">
+    <div className="institution-actions institution-operations">
+     <button type="button" className="primary" onClick={()=>{setForm({});setPage('disbursements')}}>Disbursements</button>
+     {canRepay&&<button type="button" className="primary" onClick={()=>{setForm({});setPage('collections')}}>Collections</button>}
+    </div>
+    <nav className="institution-shortcuts" aria-label="Lending activities">
      <a className="outline" href="#institution/pending">Awaiting appraisal</a>
      <a className="outline" href="#institution/approved">Approved applications</a>
      <a className="outline" href="#institution/rejected">Rejected applications</a>
      <a className="outline" href="#institution/portfolio">Loan accounts</a>
-     {institutionRole==='owner'&&<>
+    </nav>
+    {institutionRole==='owner'&&<>
+     <h3>Institution administration</h3>
+     <nav className="institution-shortcuts" aria-label="Institution administration">
       <a className="outline" href="#institution/staff">Institution staff</a>
       <a className="outline" href="#institution/branches">Branches</a>
       <a className="outline" href="#institution/disbursement-approvals">Disbursement approvals</a>
@@ -2289,11 +2297,9 @@ function App(){
       <a className="outline" href="#institution/journals">Posted journals</a>
       <a className="outline" href="#institution/trial-balance">Trial balance</a>
       <a className="outline" href="#institution/periods">Accounting periods</a>
-     </>}
-     <a className="outline" href="#institution/security">Account security</a>
-    </div>
-    <button type="button" className="outline" onClick={()=>{setForm({});setPage('disbursements')}}>Disbursements</button>
-    {canRepay&&<button type="button" className="outline" onClick={()=>{setForm({});setPage('collections')}}>Collections</button>}
+     </nav>
+    </>}
+    <div className="institution-actions institution-operations"><a className="outline" href="#institution/security">Account security</a></div>
     {portfolio?<div className="metricrows">
      <Line label="Loan accounts" value={num(portfolio?.loan_accounts??lenderLoans.length)}/>
      <Line label="Active loans" value={num(portfolio?.active_loans??lenderLoans.filter(l=>l.status==='active').length)}/>

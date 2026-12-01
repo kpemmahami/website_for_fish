@@ -1,0 +1,54 @@
+.institution-workspace {
+  display: grid;
+  grid-template-columns: minmax(15rem, 1fr) minmax(0, 2fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.institution-panel-heading, .institution-directory-row, .institution-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.institution-panel-heading, .institution-directory-row { justify-content: space-between; }
+.institution-actions a, .institution-actions button { min-height: 44px; text-decoration: none; }
+.institution-actions .outline:hover { background: #f0f8f4; border-color: #92b7a7; }
+.institution-operations { margin: 16px 0; }
+
+.institution-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 10px;
+  margin-block: 16px;
+}
+
+.institution-shortcuts a {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 15px;
+  border: 1px solid #dce9e2;
+  border-radius: 10px;
+  background: #f7fbf9;
+  color: #205746;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.institution-shortcuts a:hover { background: #e8f4ee; border-color: #92b7a7; }
+.institution-panel :is(a, button):focus-visible { outline: 3px solid #176d56; outline-offset: 3px; }
+
+.institution-directory-row { padding: 16px 0; border-bottom: 1px solid #e0ece5; }
+.institution-identity { display: flex; align-items: flex-start; gap: 12px; }
+.institution-identity svg { color: #176d56; flex-shrink: 0; }
+.institution-identity p { margin: 4px 0 8px; color: #4e6a60; font-size: 13px; }
+.institution-status { display: inline-block; border-radius: 99px; padding: 4px 9px; background: #edf2ef; color: #334f45; font-size: 12px; font-weight: 700; }
+.institution-status[data-status='verified'] { background: #e3f4e8; color: #23603d; }
+.institution-status:is([data-status='rejected'], [data-status='suspended']) { background: #faece8; color: #8b392a; }
+
+@media (max-width: 780px) { .institution-workspace { grid-template-columns: minmax(0, 1fr); gap: 0; } }

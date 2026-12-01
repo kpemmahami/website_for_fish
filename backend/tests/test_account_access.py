@@ -523,6 +523,17 @@ def test_institution_review_and_suspension():
     })
     institution_id = registered.json()['id']
     admin = admin_headers()
+    directory = '/finance/admin/institutions'
+    owner_id = client.get('/auth/me', headers=lender).json()['id']
+    entries = client.get(directory, headers=admin).json()
+    assert next(entry for entry in entries if entry['id'] == institution_id)['owner_user_id'] == owner_id
+    delegated_email = 'institution-directory-admin@example.com'
+    with SessionLocal.begin() as db:
+        db.add(new_user(Register(**credentials(delegated_email)), 'admin'))
+    delegated = login('admin', delegated_email)
+    entries = client.get(directory, headers=delegated).json()
+    assert 'owner_user_id' not in next(entry for entry in entries if entry['id'] == institution_id)
+    assert client.get(f'/admin/accounts/{owner_id}', headers=delegated).status_code == 403
     path = f'/finance/admin/institutions/{institution_id}/status'
     loans = f'/finance/institutions/{institution_id}/loans'
     assert client.post(path, headers=lender, json={'status': 'verified', 'reason': 'Self approval'}).status_code == 403

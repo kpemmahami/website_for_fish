@@ -607,8 +607,11 @@ class InstitutionStatusIn(RejectionIn):
 
 @app.get('/finance/admin/institutions', tags=['Financial institutions and loan appraisal'])
 def list_institution_reviews(user: CurrentUser, db: Db):
+    from .administration import is_platform_owner
+
     require_platform_admin(user)
-    return [institution_view(row) for row in db.scalars(
+    owner_access = is_platform_owner(user, db)
+    return [{**institution_view(row), **({'owner_user_id': row.owner_user_id} if owner_access else {})} for row in db.scalars(
         select(Institution).order_by(Institution.created_at.desc(), Institution.id.desc())
     )]
 

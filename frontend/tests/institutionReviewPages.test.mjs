@@ -17,7 +17,7 @@ const {InstitutionReviewPages} = exports;
 
 const rows = [
   {id: 1, name: 'Pending Bank', status: 'under_review', institution_type: 'bank', registration_number: 'P1'},
-  {id: 2, name: 'Approved Bank', status: 'verified', institution_type: 'bank', registration_number: 'A2'},
+  {id: 2, name: 'Approved Bank', status: 'verified', institution_type: 'bank', registration_number: 'A2', owner_user_id: 71},
   {id: 3, name: 'Rejected Bank', status: 'rejected', institution_type: 'bank', registration_number: 'R3'},
   {id: 4, name: 'Suspended Bank', status: 'suspended', institution_type: 'bank', registration_number: 'S4'},
 ];
@@ -47,7 +47,8 @@ test('decision actions appear only on the review destination and respect the own
 });
 
 test('institution details link owners to user account controls', () => {
-  match(render('/details/2', {owner: true}), /#admin\/accounts\/all/);
+  match(render('/details/2', {owner: true}), /#admin\/accounts\/details\/71/);
+  match(render('/verified', {owner: true}), /#admin\/accounts\/details\/71/);
   match(render('/details/2', {owner: true}), /#admin\/accounts\/pending/);
   doesNotMatch(render('/details/2'), /#admin\/accounts\//);
 });
