@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 from sqlalchemy import func, select
 
-from .test_account_access import admin_headers, register_institution
+from .test_account_access import register_institution
 from .test_api import client
 from app.institution_accounting import AccountingAccount, AccountingJournal, AccountingLine, PostingLine, post_journal
 from app.lending import Institution
@@ -20,9 +20,6 @@ def test_journal_is_balanced_scoped_and_idempotent():
     })
     institution_id = registration.json()['id']
     other_id = other_registration.json()['id']
-    admin = admin_headers()
-    for bank in (institution_id, other_id):
-        assert client.post(f'/finance/institutions/{bank}/verify', headers=admin).status_code == 200
     root = f'/finance/institutions/{institution_id}/accounting/accounts'
     cash_payload = {'code': 'cash-1000', 'name': 'Cash account', 'category': 'asset'}
     assert client.post(root, json=cash_payload, headers=other_owner).status_code == 404

@@ -18,37 +18,40 @@ class _InstitutionSignInState extends State<InstitutionSignIn> {
   final _form = GlobalKey<FormState>();
   final _identifier = TextEditingController();
   final _password = TextEditingController();
-  final _code = TextEditingController();
+  final _newPassword = TextEditingController();
+  final _confirmation = TextEditingController();
   String? _challenge;
-  bool _initialPassword = false;
   bool _busy = false;
+  bool _showPasswords = false;
   String? _error;
-  String? _notice;
+
+  static const _commonPasswords = {
+    'password1234',
+    'password12345',
+    'password123456',
+    '123456789012',
+    '1234567890123456',
+    'qwerty123456',
+    'admin12345678',
+    'letmein123456',
+    'iloveyou1234',
+    'changeme1234',
+    'correcthorsebatterystaple',
+  };
+
+  bool _isCommon(String value) {
+    final normalized = value.trim().toLowerCase();
+    return _commonPasswords.contains(normalized) ||
+        normalized.runes.toSet().length < 3;
+  }
 
   @override
   void dispose() {
     _identifier.dispose();
     _password.dispose();
-    _code.dispose();
+    _newPassword.dispose();
+    _confirmation.dispose();
     super.dispose();
-  }
-
-  String get _verifyPath => _initialPassword
-      ? '/auth/institution/initial-password/verification'
-      : '/auth/institution/mfa/request';
-
-  Future<void> _sendCode() async {
-    final result = await widget.controller.api.send(
-      'POST',
-      _verifyPath,
-      body: {'token': _challenge},
-    ) as Map;
-    if (!mounted) return;
-    setState(
-      () => _notice = result['destination'] == null
-          ? 'Verification code sent.'
-          : 'Verification code sent to ${result['destination']}.',
-    );
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -56,7 +59,6 @@ class _InstitutionSignInState extends State<InstitutionSignIn> {
     setState(() {
       _busy = true;
       _error = null;
-      _notice = null;
     });
     try {
       await action();
@@ -79,28 +81,24 @@ class _InstitutionSignInState extends State<InstitutionSignIn> {
           body: {'email': _identifier.text.trim(), 'password': _password.text},
         ) as Map;
         if (!mounted) return;
-        final initial = result['initial_password_token'] as String?;
-        final challenge = initial ?? result['institution_mfa_token'] as String?;
+        final challenge = result['initial_password_token'] as String?;
         if (challenge != null) {
           _password.clear();
           setState(() {
-            _initialPassword = initial != null;
             _challenge = challenge;
+            _showPasswords = false;
           });
-          await _sendCode();
           return;
         }
       } else {
-        final endpoint = _initialPassword
-            ? '/auth/institution/initial-password'
-            : '/auth/institution/mfa/confirm';
         result = await api.send(
           'POST',
-          endpoint,
+          '/auth/institution/initial-password',
           body: {
             'token': _challenge,
-            'code': _code.text.trim(),
-            if (_initialPassword) 'password': _password.text,
+            'current_password': _password.text,
+            'password': _newPassword.text,
+            'confirm_password': _confirmation.text,
           },
         ) as Map;
       }
@@ -108,15 +106,45 @@ class _InstitutionSignInState extends State<InstitutionSignIn> {
       await widget.controller.acceptInstitutionSession(
         result['access_token'] as String,
       );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        if (_challenge != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Your password has been changed successfully. Welcome to your financial institution dashboard.',
+              ),
+            ),
+          );
+        }
+        Navigator.of(context).pop();
+      }
     });
+  }
+
+  Future<void> _logout() async {
+    setState(() => _busy = true);
+    try {
+      await widget.controller.api.send(
+        'POST',
+        '/auth/institution/initial-password/logout',
+        body: {'token': _challenge},
+      );
+    } on Object {
+      // Clear the local session if the server cannot be reached.
+    } finally {
+      if (mounted) Navigator.of(context).pop();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final challenge = _challenge != null;
     return Scaffold(
-      appBar: AppBar(title: const Text('Financial institution sign-in')),
+      appBar: AppBar(
+        title: Text(
+          challenge ? 'Change password' : 'Financial institution sign-in',
+        ),
+      ),
       body: SafeArea(
         child: Form(
           key: _form,
@@ -133,51 +161,74 @@ class _InstitutionSignInState extends State<InstitutionSignIn> {
                       ? 'Enter your email or phone number'
                       : null,
                 ),
-              if (!challenge || _initialPassword)
-                TextFormField(
-                  controller: _password,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: _initialPassword ? 'New password' : 'Password',
-                  ),
-                  validator: (value) =>
-                      (value?.length ?? 0) < (_initialPassword ? 12 : 1)
-                      ? _initialPassword
-                            ? 'Use at least 12 characters'
-                            : 'Enter your password'
-                      : null,
+              if (challenge)
+                const Text(
+                  'Welcome to AquaFarm Manager Ghana. For security purposes, you are required to change your temporary password before accessing your financial institution dashboard.',
                 ),
+              TextFormField(
+                controller: _password,
+                obscureText: !_showPasswords,
+                decoration: InputDecoration(
+                  labelText: challenge
+                      ? 'Current temporary password'
+                      : 'Password',
+                ),
+                validator: (value) => value == null || value.isEmpty
+                    ? 'Enter your password'
+                    : null,
+              ),
               if (challenge) ...[
                 TextFormField(
-                  controller: _code,
-                  keyboardType: TextInputType.number,
+                  controller: _newPassword,
+                  obscureText: !_showPasswords,
+                  decoration: const InputDecoration(labelText: 'New password'),
+                  onChanged: (_) => setState(() {}),
+                  validator: (value) {
+                    if (value == null ||
+                        value.runes.length < 12 ||
+                        value.runes.length > 128) {
+                      return 'Use 12 to 128 characters';
+                    }
+                    if (value == _password.text) {
+                      return 'Choose a different password';
+                    }
+                    if (_isCommon(value)) {
+                      return 'Choose a less common password';
+                    }
+                    return null;
+                  },
+                ),
+                TextFormField(
+                  controller: _confirmation,
+                  obscureText: !_showPasswords,
                   decoration: const InputDecoration(
-                    labelText: 'SMS verification code',
+                    labelText: 'Confirm new password',
                   ),
-                  validator: (value) =>
-                      RegExp(r'^\d{6}$').hasMatch(value?.trim() ?? '')
-                      ? null
-                      : 'Enter the six-digit code',
+                  validator: (value) => value != _newPassword.text
+                      ? 'The new passwords do not match'
+                      : null,
                 ),
-                TextButton(
-                  onPressed: _busy ? null : () => _run(_sendCode),
-                  child: const Text('Send another code'),
+                const Text(
+                  'Use 12 to 128 characters. A long, unique passphrase works well.',
                 ),
+                if (_newPassword.text.isNotEmpty)
+                  Text(
+                    _isCommon(_newPassword.text) ||
+                            _newPassword.text.runes.length < 12
+                        ? 'Password strength weak'
+                        : _newPassword.text.runes.length < 16
+                        ? 'Password strength fair'
+                        : 'Password strength strong',
+                  ),
                 TextButton(
                   onPressed: _busy
                       ? null
-                      : () => setState(() {
-                          _challenge = null;
-                          _initialPassword = false;
-                          _code.clear();
-                          _password.clear();
-                          _notice = null;
-                          _error = null;
-                        }),
-                  child: const Text('Start over'),
+                      : () => setState(() => _showPasswords = !_showPasswords),
+                  child: Text(
+                    _showPasswords ? 'Hide passwords' : 'Show passwords',
+                  ),
                 ),
               ],
-              if (_notice != null) Text(_notice!),
               if (_error != null)
                 Text(
                   _error!,
@@ -190,10 +241,15 @@ class _InstitutionSignInState extends State<InstitutionSignIn> {
                   _busy
                       ? 'Please wait'
                       : challenge
-                      ? 'Verify and sign in'
+                      ? 'Change password'
                       : 'Sign in',
                 ),
               ),
+              if (challenge)
+                TextButton(
+                  onPressed: _busy ? null : _logout,
+                  child: const Text('Logout'),
+                ),
             ],
           ),
         ),

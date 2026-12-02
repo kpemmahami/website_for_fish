@@ -6,6 +6,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -34,6 +35,10 @@ TOKEN_MINUTES = int(os.getenv('ACCESS_TOKEN_MINUTES', '60'))
 engine = create_engine(DATABASE_URL, connect_args={'check_same_thread': False} if DATABASE_URL.get_backend_name() == 'sqlite' else {}, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine)
 password_hash = PasswordHash.recommended()
+institution_dummy_hash = password_hash.hash(uuid.uuid4().hex)
+institution_password_blocklist = frozenset(
+    (Path(__file__).parent / 'data' / 'common_institution_passwords.sha256').read_text(encoding='ascii').splitlines()
+)
 bearer = HTTPBearer()
 
 class Base(DeclarativeBase):
@@ -53,6 +58,11 @@ class User(Base):
     password_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_suspended: Mapped[bool] = mapped_column(Boolean, server_default=false())
     session_generation: Mapped[str | None] = mapped_column(String(32))
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    temporary_password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_successful_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    institution_activation_required: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     initial_password_required: Mapped[bool] = mapped_column(Boolean, server_default=false())
     sms_daily_records_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     sms_loan_reminders_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -140,10 +150,7 @@ class Token(BaseModel):
 
 class InitialPasswordChallenge(BaseModel):
     initial_password_token: str
-
-
-class InstitutionMfaChallenge(BaseModel):
-    institution_mfa_token: str
+    message: str = 'You are required to change your temporary password before continuing.'
 
 
 class InitialPasswordProof(BaseModel):
@@ -152,12 +159,12 @@ class InitialPasswordProof(BaseModel):
 
 
 class InitialPasswordChange(InitialPasswordProof):
+    current_password: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=12, max_length=128)
-    code: str = Field(pattern=r'^[0-9]{6}$')
+    confirm_password: str = Field(min_length=12, max_length=128)
 
 
 INITIAL_PASSWORD_PURPOSE = 'institution_initial_password'
-INSTITUTION_MFA_PURPOSE = 'institution_sign_in_mfa'
 
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -281,8 +288,8 @@ def authenticated_user(credentials: Annotated[HTTPAuthorizationCredentials, Depe
         raise HTTPException(status_code=401, detail='User no longer exists')
     if user.is_suspended or user.initial_password_required:
         raise HTTPException(status_code=401, detail='Invalid or expired token')
-    if user.account_type == 'institution' and user.phone_verified_at is not None and payload.get('institution_mfa') is not True:
-        raise HTTPException(status_code=401, detail='Institution sign-in verification is required')
+    if user.account_type == 'institution':
+        require_institution_sign_in(db, user)
     binding = payload.get('binding')
     if (
         (binding is None and (user.password_reset_at is not None or user.session_generation is not None))
@@ -370,15 +377,17 @@ registration_log = logging.getLogger('aquafarm.registration')
 
 @app.exception_handler(RequestValidationError)
 async def safe_registration_validation(request: Request, error: RequestValidationError):
-    if request.method == 'POST' and request.url.path in (
-        FARMER_REGISTRATION_PATHS | {
-            '/auth/institution/initial-password', '/auth/me/phone-verification/confirm',
-            '/auth/institution/initial-password/verification',
-            '/auth/institution/mfa/request', '/auth/institution/mfa/confirm',
-            '/auth/admin/authenticator-enrollment',
+    path = request.url.path
+    if request.method == 'POST' and (
+        path in FARMER_REGISTRATION_PATHS | {
+            '/auth/institution/login', '/auth/institution/initial-password', '/auth/institution/initial-password/logout',
+            '/auth/me/phone-verification/confirm', '/finance/admin/institutions',
+            '/auth/password-recovery/reset', '/auth/admin/authenticator-enrollment',
             '/auth/admin/login', '/auth/admin/recovery-codes',
             '/auth/me/phone-replacement/request', '/auth/me/phone-replacement/confirm',
         }
+        or (path.startswith('/admin/accounts/') and path.endswith('/reset-institution-password'))
+        or (path.startswith('/finance/institutions/') and path.endswith('/staff'))
     ):
         return JSONResponse({'detail': [{'loc': item['loc'], 'type': item['type']}
                                          for item in error.errors()]}, status_code=422)
@@ -442,10 +451,9 @@ def register(data: FarmerRegister, db: Db):
     return response
 
 
-def issue_access_token(user: User, *, institution_mfa: bool = False) -> Token:
+def issue_access_token(user: User) -> Token:
     token = jwt.encode({
         'sub': str(user.id), 'purpose': 'access', 'binding': password_binding(user, 'access'),
-        'institution_mfa': institution_mfa,
         'exp': datetime.now(timezone.utc) + timedelta(minutes=TOKEN_MINUTES),
     }, SECRET_KEY, algorithm='HS256')
     return Token(access_token=token)
@@ -459,7 +467,7 @@ def institution_challenge(user: User, purpose: str) -> str:
     }, SECRET_KEY, algorithm='HS256')
 
 
-def login_account(data: Login, db: Session, account_types: tuple[str, ...]) -> Token | InitialPasswordChallenge | InstitutionMfaChallenge:
+def login_account(data: Login, db: Session, account_types: tuple[str, ...]) -> Token | InitialPasswordChallenge:
     from .development import DEVELOPMENT_ACCOUNTS, enabled, seeded_account
 
     identifier = data.email.lower()
@@ -478,18 +486,41 @@ def login_account(data: Login, db: Session, account_types: tuple[str, ...]) -> T
             raise HTTPException(status_code=401, detail='Invalid credentials')
         if identifier in DEVELOPMENT_ACCOUNTS and not seeded_account(db, user.id):
             raise HTTPException(status_code=401, detail='Invalid credentials')
-    if user is None or user.is_suspended or user.account_type not in account_types or not password_hash.verify(data.password, user.password_hash):
-        raise HTTPException(status_code=401, detail='Invalid credentials')
+    allowed_type = user is not None and user.account_type in account_types
+    if not allowed_type and 'institution' in account_types:
+        password_hash.verify(data.password, institution_dummy_hash)
+    if not allowed_type or not password_hash.verify(data.password, user.password_hash):
+        detail = ('Invalid login credentials. Please check your details and try again.'
+                  if 'institution' in account_types else 'Invalid credentials')
+        raise HTTPException(401, detail)
+    if user.account_type == 'institution':
+        try:
+            institution_id = require_institution_sign_in(db, user)
+        except HTTPException:
+            audit(db, user, 'institution_login_denied', 'ordinary_account', user.id, '{"outcome":"denied"}')
+            db.commit()
+            raise
+        first_login = user.last_successful_login_at is None
+        user.last_successful_login_at = datetime.now(timezone.utc)
+        if first_login and user.initial_password_required:
+            audit(db, user, 'first_institution_login', 'ordinary_account', user.id,
+                  f'{{"institution_id":{institution_id},"outcome":"accepted"}}')
+    elif user.account_type == 'legacy' and 'institution' in account_types:
+        require_institution_sign_in(db, user)
+    elif user.is_suspended:
+        raise HTTPException(401, 'Invalid credentials')
     if user.account_type == 'farm_staff':
         from .farm_staff import active_staff
 
         if active_staff(db, user) is None:
             raise HTTPException(status_code=401, detail='Invalid credentials')
     if user.account_type == 'institution' and user.initial_password_required:
-        return InitialPasswordChallenge(initial_password_token=institution_challenge(user, INITIAL_PASSWORD_PURPOSE))
-    if user.account_type == 'institution' and user.phone_verified_at is not None:
-        return InstitutionMfaChallenge(institution_mfa_token=institution_challenge(user, INSTITUTION_MFA_PURPOSE))
+        challenge = InitialPasswordChallenge(initial_password_token=institution_challenge(user, INITIAL_PASSWORD_PURPOSE))
+        db.commit()
+        return challenge
     token = issue_access_token(user)
+    if user.account_type == 'institution':
+        db.commit()
     if user.is_platform_admin:
         from .administrator_verification import check_administrator_authenticator, use_administrator_recovery_code
 
@@ -508,8 +539,14 @@ def login(data: Login, db: Db):
     return login_account(data, db, ('farmer', 'legacy', 'pending_farmer', 'farm_staff'))
 
 
-@app.post('/auth/institution/login', response_model=Token | InitialPasswordChallenge | InstitutionMfaChallenge)
-def institution_login(data: Login, db: Db):
+@app.post('/auth/institution/login', response_model=Token | InitialPasswordChallenge)
+def institution_login(data: Login, db: Db, request: Request):
+    from .institution_auth_limits import limit_institution_attempt
+
+    identifier = normalize_phone_number(data.email) or data.email.lower()
+    limit_institution_attempt(db, request, 'login', identifier)
+    if len(data.password) > 128:
+        raise HTTPException(401, 'Invalid login credentials. Please check your details and try again.')
     return login_account(data, db, ('institution', 'legacy'))
 
 
@@ -539,53 +576,60 @@ def initial_password_account(token: str, db: Session) -> User:
     return user
 
 
-def institution_mfa_account(token: str, db: Session) -> User:
-    user = institution_challenge_account(token, db, INSTITUTION_MFA_PURPOSE)
-    if user.initial_password_required or user.phone_verified_at is None:
-        raise HTTPException(400, 'This institution challenge is invalid or expired')
-    return user
+def require_institution_sign_in(db: Session, user: User):
+    from .lending import institution_login_status
+
+    if user.is_suspended:
+        if user.institution_activation_required:
+            institution_login_status(db, user)
+            raise HTTPException(403, 'Your account has not yet been activated. Please contact the Super Admin.')
+        raise HTTPException(403, 'Your account has been deactivated. Please contact the administrator.')
+    institution_id = institution_login_status(db, user)
+    expires = user.temporary_password_expires_at
+    if user.initial_password_required and expires is not None:
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires <= datetime.now(timezone.utc):
+            raise HTTPException(403, 'Your temporary password has expired. Please contact the administrator for assistance.')
+    return institution_id
 
 
-class InstitutionMfaConfirm(InitialPasswordProof):
-    code: str = Field(pattern=r'^[0-9]{6}$')
+def check_institution_password(password: str):
+    normalized = password.casefold().strip()
+    digest = hashlib.sha256(normalized.encode()).hexdigest()
+    if normalized in {
+        'password1234', 'password12345', 'password123456', '123456789012', '1234567890123456',
+        'qwerty123456', 'admin12345678', 'letmein123456', 'iloveyou1234', 'changeme1234',
+        'correcthorsebatterystaple',
+    } or digest in institution_password_blocklist or len(set(normalized)) < 3:
+        raise HTTPException(422, 'Choose a less common password or a longer passphrase.')
 
 
-@app.post('/auth/institution/mfa/request')
-def send_institution_mfa(data: InitialPasswordProof, db: Db, request: Request):
-    from .phone_verification import send_institution_phone_code
-
-    return send_institution_phone_code(db, institution_mfa_account(data.token, db), data.token,
-                                       request.client.host if request.client else None)
-
-
-@app.post('/auth/institution/mfa/confirm', response_model=Token)
-def confirm_institution_mfa(data: InstitutionMfaConfirm, db: Db):
-    from .phone_verification import verify_institution_phone_code
-
-    user = institution_mfa_account(data.token, db)
-    verify_institution_phone_code(db, user, data.code, data.token)
-    session = issue_access_token(user, institution_mfa=True)
-    audit(db, user, 'institution_mfa_sign_in', 'user', user.id)
+@app.post('/auth/institution/initial-password/logout')
+def end_initial_password_session(data: InitialPasswordProof, db: Db):
+    user = initial_password_account(data.token, db)
+    db.execute(update(User).where(
+        User.id == user.id, User.initial_password_required.is_(True),
+        User.session_generation == user.session_generation, User.password_hash == user.password_hash,
+    ).values(session_generation=uuid.uuid4().hex))
     db.commit()
-    return session
-
-
-@app.post('/auth/institution/initial-password/verification')
-def send_initial_password_verification(data: InitialPasswordProof, db: Db, request: Request):
-    from .phone_verification import send_institution_phone_code
-
-    return send_institution_phone_code(db, initial_password_account(data.token, db), data.token,
-                                       request.client.host if request.client else None)
+    return {'message': 'Signed out.'}
 
 
 @app.post('/auth/institution/initial-password', response_model=Token)
-def replace_initial_password(data: InitialPasswordChange, db: Db):
-    from .phone_verification import verify_institution_phone_code
+def replace_initial_password(data: InitialPasswordChange, db: Db, request: Request):
+    from .institution_auth_limits import limit_institution_attempt
 
+    limit_institution_attempt(db, request, 'change', data.token)
     user = initial_password_account(data.token, db)
+    institution_id = require_institution_sign_in(db, user)
+    if not password_hash.verify(data.current_password, user.password_hash):
+        raise HTTPException(422, 'The current temporary password is incorrect.')
+    if data.password != data.confirm_password:
+        raise HTTPException(422, 'The new passwords do not match.')
     if password_hash.verify(data.password, user.password_hash):
-        raise HTTPException(422, 'Choose a password different from the initial password')
-    verify_institution_phone_code(db, user, data.code, data.token)
+        raise HTTPException(422, 'Choose a password different from the temporary password.')
+    check_institution_password(data.password)
     now = datetime.now(timezone.utc)
     changed = db.execute(update(User).where(
         User.id == user.id,
@@ -597,15 +641,17 @@ def replace_initial_password(data: InitialPasswordChange, db: Db):
     ).values(
         password_hash=password_hash.hash(data.password),
         initial_password_required=False,
-        password_reset_at=now,
-        phone_verified_at=now,
+        password_changed_at=now,
+        temporary_password_expires_at=None,
+        session_generation=uuid.uuid4().hex,
         recovery_requested_at=None,
     ).execution_options(synchronize_session=False))
     if changed.rowcount != 1:
         raise HTTPException(400, 'This password setup session is invalid or expired')
-    audit(db, user, 'replace_initial_password', 'user', user.id)
+    audit(db, user, 'replace_initial_password', 'ordinary_account', user.id,
+          f'{{"institution_id":{institution_id},"outcome":"accepted"}}')
     db.refresh(user)
-    session = issue_access_token(user, institution_mfa=True)
+    session = issue_access_token(user)
     db.commit()
     return session
 
@@ -778,6 +824,7 @@ from . import phone_verification
 from . import sms_management
 from . import farm_staff
 
+from . import institution_auth_limits
 from . import institution_staff
 from . import institution_branches
 from . import institution_accounting
@@ -816,7 +863,10 @@ def configure_cors(api: FastAPI, configured: str) -> None:
                            expose_headers=['X-Request-ID', 'Content-Disposition'])
 
 
-DEPLOYED_FRONTEND_ORIGIN = 'https://aquafarm-ghana-frontend.onrender.com'
+DEPLOYED_FRONTEND_ORIGINS = (
+    'https://aquafarmgh.onrender.com',
+    'https://aquafarm-ghana-frontend.onrender.com',
+)
 LOCAL_VITE_ORIGINS = tuple(
     f'http://{host}:{port}'
     for host in ('localhost', '127.0.0.1')
@@ -824,7 +874,7 @@ LOCAL_VITE_ORIGINS = tuple(
 )
 
 # Register last so preflights are handled before diagnostics and routing.
-allowed_origins = [DEPLOYED_FRONTEND_ORIGIN]
+allowed_origins = list(DEPLOYED_FRONTEND_ORIGINS)
 if os.getenv('RENDER', '').lower() != 'true':
     allowed_origins.extend(LOCAL_VITE_ORIGINS)
 allowed_origins.append(os.getenv('CORS_ALLOWED_ORIGINS', ''))

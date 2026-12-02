@@ -42,8 +42,8 @@ test('status directories constrain search to the selected workflow', () => {
 test('decision actions appear only on the review destination and respect the owner role', () => {
   doesNotMatch(render('/details/1'), />Approve<|>Reject</);
   match(render('/review/1'), />Approve<.*>Reject</);
-  doesNotMatch(render('/review/2'), />Suspend</);
-  match(render('/review/2', {owner: true}), />Suspend</);
+  doesNotMatch(render('/review/2'), />Deactivate</);
+  match(render('/review/2', {owner: true}), />Deactivate</);
 });
 
 test('institution details link owners to user account controls', () => {

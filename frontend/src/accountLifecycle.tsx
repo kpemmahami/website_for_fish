@@ -1,11 +1,14 @@
+import {generateInstitutionTemporaryPassword} from './institutionPasswords';
 import {useEffect, useState} from 'react';
 
 const views = {all: 'All accounts', pending: 'Pending activation', active: 'Active accounts',
   deactivated: 'Deactivated accounts', rejected: 'Rejected accounts'};
 type View = keyof typeof views;
-type Action = 'approve' | 'reject' | 'deactivate' | 'reactivate' | 'verified-setup';
-type Account = {id: number; full_name: string; email: string; account_type: string; status: View; has_verified_phone: boolean};
-type AccountDetails = Account & {created_at: string; initial_password_required: boolean};
+type Action = 'approve' | 'reject' | 'deactivate' | 'reactivate' | 'activate' | 'reset-password';
+type Account = {id: number; full_name: string; email: string; account_type: string; status: View; has_verified_phone: boolean; is_suspended: boolean};
+type AccountDetails = Account & {created_at: string; initial_password_required: boolean; is_institution_owner: boolean;
+  last_successful_login_at?: string; activated_at?: string; password_reset_at?: string; password_changed_at?: string;
+  temporary_password_expires_at?: string};
 type Activity = {id: number; actor_name: string; action: string; reason?: string; created_at: string};
 type Api = (path: string, body?: Record<string, unknown>) => Promise<any>;
 
@@ -22,6 +25,7 @@ export function AccountLifecycle({view, api}: {view: string; api: Api}) {
   const [choice, setChoice] = useState<{account: Account; action: Action} | null>(null);
   const [reason, setReason] = useState('');
   const [verified, setVerified] = useState(false);
+  const [temporaryPassword, setTemporaryPassword] = useState('');
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -45,7 +49,7 @@ export function AccountLifecycle({view, api}: {view: string; api: Api}) {
       <a className="outline" key={key} href={`#admin/accounts/${key}`}>{text}</a>)}</div></section>;
 
   function choose(account: Account, action: Action) {
-    setChoice({account, action}); setReason(''); setVerified(false); setNotice(''); setError('');
+    setChoice({account, action}); setReason(''); setVerified(false); setTemporaryPassword(''); setNotice(''); setError('');
   }
   function accountActions(account: Account) {
     return <div className="farmactions">
@@ -55,11 +59,13 @@ export function AccountLifecycle({view, api}: {view: string; api: Api}) {
         <button className="outline" onClick={() => choose(account, 'approve')}>Activate</button>
         <button className="outline" onClick={() => choose(account, 'reject')}>Reject</button>
       </>}
-      {(account.status === 'pending' || account.status === 'active') &&
+      {(!account.is_suspended && (account.status === 'pending' || account.status === 'active')) &&
         <button className="outline" onClick={() => choose(account, 'deactivate')}>Deactivate</button>}
       {account.status === 'deactivated' && <button className="outline" onClick={() => choose(account, 'reactivate')}>Reactivate</button>}
-      {account.status === 'pending' && account.account_type === 'institution' && account.has_verified_phone &&
-        <button className="outline" onClick={() => choose(account, 'verified-setup')}>Send verified setup email</button>}
+      {detailsId && account.status === 'pending' && account.account_type === 'institution' &&
+        <button className="outline" onClick={() => choose(account, 'activate')}>Activate administrator account</button>}
+      {detailsId && details?.is_institution_owner && details.account_type === 'institution' &&
+        <button className="outline" onClick={() => choose(account, 'reset-password')}>Reset password</button>}
     </div>;
   }
   return <section className="panel">
@@ -70,7 +76,14 @@ export function AccountLifecycle({view, api}: {view: string; api: Api}) {
       <p>{details.account_type.replaceAll('_', ' ')} · {details.status}</p>
       <p>Registered {new Date(details.created_at).toLocaleDateString()}</p>
       <p>Phone {details.has_verified_phone ? 'verified' : 'unverified'}</p>
-      {details.initial_password_required && <p>First-time password setup required</p>}
+      {details.account_type === 'institution' && <dl>
+        <dt>Mandatory password change</dt><dd>{details.initial_password_required ? 'Required' : 'Clear'}</dd>
+        <dt>First sign-in</dt><dd>{details.last_successful_login_at ? 'Recorded' : 'No sign-in recorded'}</dd>
+        {Object.entries({'Last successful sign-in': details.last_successful_login_at, 'Activated': details.activated_at,
+          'Last password reset': details.password_reset_at, 'Mandatory password change completed': details.password_changed_at,
+          'Temporary password expires': details.temporary_password_expires_at}).map(([label, date]) =>
+          <div key={label}><dt>{label}</dt><dd>{date ? new Date(date).toLocaleString() : 'No date recorded'}</dd></div>)}
+      </dl>}
       {accountActions(details)}
     </> : !error && <p role="status">Loading…</p> : activityId ? events.map(event => <div className="item" key={event.id}>
       <b>{event.action.replaceAll('_', ' ')}</b><p>{event.actor_name} · {new Date(event.created_at).toLocaleString()}</p>
@@ -87,18 +100,29 @@ export function AccountLifecycle({view, api}: {view: string; api: Api}) {
     {choice && <form onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError('');
       try {
-        const email = choice.action === 'verified-setup';
-        const result = await api(`/admin/accounts/${choice.account.id}/${email ? 'verified-setup' : 'access'}`,
-          email ? {reason, independently_verified_email: verified} : {reason, action: choice.action});
+        const reset = choice.action === 'reset-password';
+        const result = await api(`/admin/accounts/${choice.account.id}/${reset ? 'reset-institution-password' : 'access'}`,
+          reset ? {reason, identity_verified: verified, temporary_password: temporaryPassword} : {reason, action: choice.action});
+        setTemporaryPassword('');
         setNotice(result.message); setChoice(null); setRevision(value => value + 1);
       } catch (failure) {setError(String(failure));} finally {setBusy(false);}
     }}>
-      <h3>{choice.action === 'verified-setup' ? 'Send verified setup email' : choice.action} for {choice.account.full_name}</h3>
+      <h3>{choice.action === 'reset-password' ? 'Reset password' : choice.action} for {choice.account.full_name}</h3>
       <label className="field">Reason<textarea required maxLength={500} value={reason} onChange={e => setReason(e.target.value)}/></label>
-      {choice.action === 'verified-setup' && <label><input type="checkbox" required checked={verified}
-        onChange={e => setVerified(e.target.checked)}/> I independently verified the saved institution email address.</label>}
-      <div className="farmactions"><button className="primary" disabled={busy || !reason.trim()}>Confirm</button>
-        <button className="outline" type="button" disabled={busy} onClick={() => setChoice(null)}>Cancel</button></div>
+      {choice.action === 'reset-password' && <>
+        <label><input type="checkbox" required checked={verified}
+          onChange={e => setVerified(e.target.checked)}/> I verified the account holder through the approved identity procedure.</label>
+        <button type="button" className="outline" onClick={() => setTemporaryPassword(generateInstitutionTemporaryPassword())}>
+          Generate temporary password
+        </button>
+        {temporaryPassword && <label className="field">Temporary password
+          <input readOnly value={temporaryPassword} autoComplete="off" onFocus={event => event.target.select()}/>
+        </label>}
+        <p>Save this credential in the approved secure channel before confirming the reset.</p>
+      </>}
+      <div className="farmactions"><button className="primary" disabled={busy || !reason.trim() ||
+        (choice.action === 'reset-password' && (!verified || !temporaryPassword))}>Confirm</button>
+        <button className="outline" type="button" disabled={busy} onClick={() => {setChoice(null); setTemporaryPassword('');}}>Cancel</button></div>
     </form>}
     {!detailsId && <div className="farmactions"><button className="outline" disabled={!offset} onClick={() => setOffset(offset - 50)}>Previous</button>
       <button className="outline" disabled={!more} onClick={() => setOffset(offset + 50)}>Next</button></div>}

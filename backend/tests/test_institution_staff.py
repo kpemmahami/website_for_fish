@@ -1,5 +1,5 @@
 from .test_api import client
-from .test_account_access import admin_headers, complete_initial_password, login, register_institution
+from .test_account_access import PERMANENT_PASSWORD, complete_initial_password, login, register_institution
 from .test_foundation import signup
 from app.lending import LoanApplication
 from app.main import SessionLocal
@@ -10,11 +10,10 @@ def test_institution_staff_lifecycle():
         'name': 'Staff Test Bank', 'institution_type': 'bank', 'account_number': 'STAFF-TEST',
     })
     institution_id = registration.json()['id']
-    assert client.post(f'/finance/institutions/{institution_id}/verify', headers=admin_headers()).status_code == 200
     root = f'/finance/institutions/{institution_id}/staff'
     staff_email = 'new-bank-staff@example.com'
     payload = {'email': staff_email, 'full_name': 'Ali', 'role': 'loan_officer',
-               'phone_number': '+233545550173', 'password': 'eight123'}
+               'phone_number': '+233545550173', 'password': 'fictional-staff-temp-123'}
     existing = signup('existing-bank-staff@example.com')
     assert client.post(root, json=payload).status_code == 401
     assert client.post(root, json=payload, headers=existing).status_code == 404
@@ -51,9 +50,12 @@ def test_institution_staff_lifecycle():
     owner_id = client.get('/auth/me',headers=owner).json()['id']
     assert client.patch(root+f'/{owner_id}',json={'status':'removed'},headers=owner).status_code == 403
     assert client.patch(root+f'/{staff_id}',json={'status':'suspended'},headers=owner).status_code == 200
-    assert client.get(f'/finance/institutions/{institution_id}/applications',headers=staff).status_code == 404
-    assert client.get('/finance/institutions/mine',headers=staff).json() == []
+    assert client.get(f'/finance/institutions/{institution_id}/applications',headers=staff).status_code == 403
+    assert client.post('/auth/institution/login', json={'email': staff_email, 'password': PERMANENT_PASSWORD}).status_code == 403
     assert client.patch(root+f'/{staff_id}',json={'status':'active'},headers=owner).status_code == 200
+    assert client.get(f'/finance/institutions/{institution_id}/applications',headers=staff).status_code == 401
+    resumed = client.post('/auth/institution/login', json={'email': staff_email, 'password': PERMANENT_PASSWORD})
+    staff = {'Authorization': f"Bearer {resumed.json()['access_token']}"}
     assert client.get(f'/finance/institutions/{institution_id}/applications',headers=staff).status_code == 200
 
     existing_payload = {**payload, 'email': 'existing-bank-staff@example.com', 'role': 'viewer'}
@@ -72,9 +74,6 @@ def test_branch_directory_preserves_tenant_boundaries():
     })
     institution_id = registration.json()['id']
     other_id = other_registration.json()['id']
-    admin = admin_headers()
-    for bank in (institution_id, other_id):
-        assert client.post(f'/finance/institutions/{bank}/verify', headers=admin).status_code == 200
     root = f'/finance/institutions/{institution_id}/branches'
     other_root = f'/finance/institutions/{other_id}/branches'
     payload = {'code': 'n-01', 'name': 'Northern branch', 'address': 'Tamale, Ghana'}

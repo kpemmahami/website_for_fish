@@ -10,6 +10,59 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  testWidgets('temporary credentials require a password change without SMS', (
+    tester,
+  ) async {
+    final controller = _InstitutionSignInController();
+    const temporary = 'fictional-temporary-passphrase';
+    const updated = 'cedar hills beneath the stars';
+    final paths = <String>[];
+    controller.api = ApiClient(
+      baseUrl: 'https://example.com',
+      client: MockClient((request) async {
+        paths.add(request.url.path);
+        final body = jsonDecode(request.body) as Map;
+        if (request.url.path == '/auth/institution/login') {
+          expect(body['password'] == temporary, isTrue);
+          return http.Response('{"initial_password_token":"setup-token"}', 200);
+        }
+        expect(request.url.path, '/auth/institution/initial-password');
+        expect(body['token'], 'setup-token');
+        expect(body['current_password'] == temporary, isTrue);
+        expect(body['password'] == updated, isTrue);
+        expect(body['confirm_password'] == updated, isTrue);
+        expect(body.containsKey('code'), isFalse);
+        return http.Response('{"access_token":"full-session"}', 200);
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: InstitutionSignIn(controller: controller)),
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'bank@example.com',
+    );
+    await tester.enterText(find.byType(TextFormField).at(1), temporary);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
+    expect(find.text('SMS verification code'), findsNothing);
+    expect(find.text('Current temporary password'), findsOneWidget);
+    expect(controller.token, isNull);
+    await tester.enterText(find.byType(TextFormField).at(0), temporary);
+    await tester.enterText(find.byType(TextFormField).at(1), updated);
+    await tester.enterText(find.byType(TextFormField).at(2), updated);
+    final submit = find.widgetWithText(FilledButton, 'Change password');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(paths, [
+      '/auth/institution/login',
+      '/auth/institution/initial-password',
+    ]);
+    expect(controller.token, 'full-session');
+    controller.dispose();
+  });
+
   testWidgets('verified collectors can open their institution collections', (
     tester,
   ) async {
@@ -68,4 +121,13 @@ void main() {
     expect(find.text('GHS 25.00'), findsOneWidget);
     controller.dispose();
   });
+}
+
+class _InstitutionSignInController extends AppController {
+  _InstitutionSignInController() : super(OfflineStore());
+
+  @override
+  Future<void> acceptInstitutionSession(String accessToken) async {
+    token = accessToken;
+  }
 }

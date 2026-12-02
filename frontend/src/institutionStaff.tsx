@@ -1,4 +1,5 @@
-﻿import {useCallback, useEffect, useState} from 'react';
+import {generateInstitutionTemporaryPassword} from './institutionPasswords';
+import {useCallback, useEffect, useState} from 'react';
 
 type Data = Record<string, any>;
 type Api = (path:string, body?:Data, method?:string) => Promise<any>;
@@ -9,7 +10,7 @@ const roles: Record<string,string> = {
 };
 const roleLabel = (value:string) => roles[value] ?? value;
 const roleOptions = Object.entries(roles).filter(([key])=>key!=='owner');
-const emptyForm = {full_name:'',email:'',phone_number:'',department:'',job_title:'',role:'loan_officer',password:''};
+const emptyForm = {full_name:'',email:'',phone_number:'',department:'',job_title:'',role:'loan_officer',branch_id:'',password:''};
 
 export function InstitutionStaff({id, name, api}:{id:number,name:string,api:Api}) {
   const root='/finance/institutions/'+id+'/staff';
@@ -62,10 +63,11 @@ export function InstitutionStaff({id, name, api}:{id:number,name:string,api:Api}
       <dt>Institution Viewer</dt><dd>View institution lending records.</dd>
     </dl>}
     {view==='Staff Management'&&<>
-      <button className="primary" onClick={()=>setShowForm(!showForm)}>{showForm?'Close form':'Add Staff'}</button>
+      <button className="primary" onClick={()=>{setShowForm(!showForm);if(showForm)setForm(emptyForm)}}>{showForm?'Close form':'Add Staff'}</button>
       {showForm&&<form className="farmform" onSubmit={async event=>{
         event.preventDefault();
-        if(await save('',{...form,department:form.department||null,job_title:form.job_title||null})){
+        if(await save('',{...form,department:form.department||null,job_title:form.job_title||null,
+          branch_id:form.branch_id?Number(form.branch_id):null})){
           setForm(emptyForm);setShowForm(false);
         }
       }}>
@@ -73,8 +75,20 @@ export function InstitutionStaff({id, name, api}:{id:number,name:string,api:Api}
         {([['full_name','Full Name','text'],['email','Email Address','email'],['phone_number','Mobile phone number','tel'],['department','Department','text'],['job_title','Job title','text']] as const).map(([key,label,type])=>
           <label className="field" key={key}><span>{label}</span><input type={type} required={key==='full_name'||key==='email'||key==='phone_number'} maxLength={key==='email'?255:120} value={form[key]} onChange={event=>setForm({...form,[key]:event.target.value})}/></label>)}
         <label className="field"><span>Staff role</span><select value={form.role} onChange={event=>setForm({...form,role:event.target.value})}>{roleOptions.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
-        <label className="field"><span>Temporary password</span><input type="password" required minLength={8} maxLength={128} autoComplete="new-password" value={form.password} onChange={event=>setForm({...form,password:event.target.value})}/></label>
-        <button className="primary" disabled={busy}>Create staff account</button>
+        <label className="field"><span>Branch assignment</span>
+          <select value={form.branch_id} onChange={event=>setForm({...form,branch_id:event.target.value})}>
+            <option value="">Institution-wide access</option>
+            {branches.filter(branch=>branch.active).map(branch=><option value={branch.id} key={branch.id}>{branch.name}</option>)}
+          </select>
+        </label>
+        <button type="button" className="outline" onClick={()=>setForm({...form,password:generateInstitutionTemporaryPassword()})}>
+          Generate temporary password
+        </button>
+        {form.password&&<label className="field"><span>Temporary password</span>
+          <input readOnly value={form.password} autoComplete="off" onFocus={event=>event.target.select()}/>
+        </label>}
+        <p>Save the temporary password in the approved secure channel before creating the account.</p>
+        <button className="primary" disabled={busy||!form.password}>Create staff account</button>
       </form>}
       {!showForm&&<>
       <label className="field"><span>Search staff</span><input type="search" value={search} onChange={event=>setSearch(event.target.value)}/></label>

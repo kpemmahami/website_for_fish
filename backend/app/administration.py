@@ -1,12 +1,12 @@
 ﻿"""Platform administrator provisioning and ownership checks."""
 import json
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import HTTPException, Query
-from pydantic import BaseModel, ConfigDict, EmailStr, StringConstraints
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints
 from sqlalchemy import DateTime, ForeignKey, String, and_, case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -73,9 +73,11 @@ ORDINARY_ACCOUNT_TYPES = ('farmer', 'pending_farmer', 'rejected_farmer', 'instit
 
 def ordinary_account_status():
     return case(
+        (and_(User.account_type == 'institution', User.is_suspended.is_(True),
+              User.institution_activation_required.is_(True)), 'pending'),
         (User.is_suspended.is_(True), 'deactivated'),
         (User.account_type == 'rejected_farmer', 'rejected'),
-        (or_(User.account_type == 'pending_farmer', User.initial_password_required.is_(True)), 'pending'),
+        (User.account_type == 'pending_farmer', 'pending'),
         else_='active',
     )
 
@@ -88,6 +90,7 @@ def list_accounts(user: CurrentUser, db: Db, status: Literal['all', 'pending', '
     query = select(
         User.id, User.full_name, User.email, User.account_type, User.created_at,
         current.label('status'), User.phone_verified_at.is_not(None).label('has_verified_phone'),
+        User.initial_password_required, User.is_suspended,
     ).where(User.account_type.in_(ORDINARY_ACCOUNT_TYPES))
     if status != 'all':
         query = query.where(current == status)
@@ -100,16 +103,21 @@ def list_accounts(user: CurrentUser, db: Db, status: Literal['all', 'pending', '
 
 class OrdinaryAccountChange(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    action: Literal['approve', 'reject', 'deactivate', 'reactivate']
+    action: Literal['approve', 'reject', 'activate', 'deactivate', 'reactivate']
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 @app.get('/admin/accounts/{account_id}', tags=['Platform administration'])
 def ordinary_account_details(account_id: int, user: CurrentUser, db: Db):
     require_platform_owner(user, db)
+    from .lending import Institution
+
+    is_institution_owner = select(Institution.id).where(Institution.owner_user_id == User.id).exists()
     row = db.execute(select(User.id, User.full_name, User.email, User.account_type, User.created_at,
-        ordinary_account_status().label('status'), User.initial_password_required,
+        ordinary_account_status().label('status'), User.initial_password_required, User.is_suspended,
         User.phone_verified_at.is_not(None).label('has_verified_phone'),
+        User.last_successful_login_at, User.activated_at, User.password_reset_at, User.password_changed_at,
+        User.temporary_password_expires_at, is_institution_owner.label('is_institution_owner'),
     ).where(User.id == account_id, User.account_type.in_(ORDINARY_ACCOUNT_TYPES))).one_or_none()
     if row is None:
         raise HTTPException(404, 'Account not found')
@@ -120,11 +128,20 @@ def ordinary_account_details(account_id: int, user: CurrentUser, db: Db):
 def change_ordinary_account(account_id: int, data: OrdinaryAccountChange, user: CurrentUser, db: Db):
     require_platform_owner(user, db)
     pending_farmer = and_(User.account_type == 'pending_farmer', User.is_suspended.is_(False))
+    from .lending import Institution
+
+    approved_owner = select(Institution.id).where(
+        Institution.owner_user_id == User.id, Institution.status == 'verified',
+    ).exists()
+    awaiting_activation = and_(User.account_type == 'institution', User.is_suspended.is_(True),
+                               User.institution_activation_required.is_(True))
     allowed, changes = {
         'approve': (pending_farmer, {'account_type': 'farmer'}),
         'reject': (pending_farmer, {'account_type': 'rejected_farmer'}),
-        'deactivate': (ordinary_account_status().in_(('pending', 'active')), {'is_suspended': True}),
-        'reactivate': (User.is_suspended.is_(True), {'is_suspended': False}),
+        'activate': (and_(awaiting_activation, approved_owner),
+                     {'is_suspended': False, 'institution_activation_required': False, 'activated_at': datetime.now(timezone.utc)}),
+        'deactivate': (User.is_suspended.is_(False) & ordinary_account_status().in_(('pending', 'active')), {'is_suspended': True}),
+        'reactivate': (and_(User.is_suspended.is_(True), ~awaiting_activation), {'is_suspended': False}),
     }[data.action]
     result = db.execute(update(User).where(User.id == account_id, User.account_type.in_(ORDINARY_ACCOUNT_TYPES), allowed)
                         .values(**changes, session_generation=uuid4().hex, recovery_requested_at=None))
@@ -134,6 +151,40 @@ def change_ordinary_account(account_id: int, data: OrdinaryAccountChange, user: 
     audit(db, user, data.action, entity, account_id, json.dumps({'reason': data.reason}))
     db.commit()
     return {'message': 'Account access updated.'}
+
+
+class InstitutionPasswordReset(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    identity_verified: Literal[True]
+    temporary_password: str = Field(min_length=20, max_length=128)
+
+
+@app.post('/admin/accounts/{account_id}/reset-institution-password', tags=['Platform administration'])
+def reset_institution_password(account_id: int, data: InstitutionPasswordReset, user: CurrentUser, db: Db):
+    from .lending import Institution
+    from .main import check_institution_password, password_hash
+
+    require_platform_owner(user, db)
+    institution_id = db.scalar(select(Institution.id).where(Institution.owner_user_id == account_id).limit(1))
+    account = db.scalar(select(User).where(User.id == account_id, User.account_type == 'institution').with_for_update())
+    if institution_id is None or account is None:
+        raise HTTPException(404, 'Institution administrator account not found')
+    check_institution_password(data.temporary_password)
+    if password_hash.verify(data.temporary_password, account.password_hash):
+        raise HTTPException(422, 'Generate a different temporary password.')
+    now = datetime.now(timezone.utc)
+    account.password_hash = password_hash.hash(data.temporary_password)
+    account.initial_password_required = True
+    account.temporary_password_expires_at = now + timedelta(days=7)
+    account.password_reset_at = now
+    account.password_changed_at = None
+    account.recovery_requested_at = None
+    account.session_generation = uuid4().hex
+    audit(db, user, 'reset_institution_password', 'ordinary_account', account_id,
+          json.dumps({'reason': data.reason, 'identity_verified': True, 'institution_id': institution_id}))
+    db.commit()
+    return {'message': 'Temporary password updated. Share it through the approved secure channel.'}
 
 
 @app.get('/admin/accounts/{account_id}/activity', tags=['Platform administration'])

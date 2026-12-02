@@ -5,7 +5,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 from .test_api import client, upload_loan_video
 from .test_foundation import signup
-from .test_account_access import admin_headers, register_institution
+from .test_account_access import register_institution
 from app.loan_servicing import LoanInstallment
 from app.daily_reminders import LoanSmsReminder, deliver_loan_sms_reminders
 from app.main import Farm, SessionLocal, User
@@ -15,14 +15,12 @@ def test_loan_servicing_permissions_and_balances():
     officer=signup('servicing-officer@example.com')
     reviewer=signup('servicing-reviewer@example.com')
     stranger=signup('servicing-stranger@example.com')
-    admin=admin_headers()
     farm=client.post('/farms',json={'name':'Servicing Farm','region':'North East','district':'Yunyoo','farm_type':'pond','species':'Tilapia'},headers=farmer)
     assert farm.status_code==201,farm.text
     fid=farm.json()['id']
     lender,inst=register_institution('servicing-lender@example.com',{'name':'Servicing Rural Bank','institution_type':'rural_bank','registration_number':'TEST-SERV-1'})
     assert inst.status_code==201,inst.text
     iid=inst.json()['id']
-    assert client.post(f'/finance/institutions/{iid}/verify',headers=admin).status_code==200
     assert client.post(f'/finance/institutions/{iid}/members',json={'user_email':'servicing-officer@example.com','role':'officer'},headers=lender).status_code==200
     assert client.post(f'/finance/institutions/{iid}/members',json={'user_email':'servicing-reviewer@example.com','role':'reviewer'},headers=lender).status_code==200
     application_video=upload_loan_video(farmer,fid,'loan_application')
@@ -305,14 +303,12 @@ def test_loan_servicing_permissions_and_balances():
 
 def test_custom_schedule_reminders_and_portfolio_metrics():
     farmer=signup('custom-schedule-farmer@example.com')
-    admin=admin_headers()
     farm=client.post('/farms',json={'name':'Custom Schedule Farm','region':'North East','district':'Yunyoo','farm_type':'pond','species':'Tilapia'},headers=farmer)
     assert farm.status_code==201,farm.text
     farm_id=farm.json()['id']
     lender,institution=register_institution('custom-schedule-lender@example.com',{'name':'Custom Schedule Bank','institution_type':'rural_bank','registration_number':'TEST-CUSTOM-1'})
     assert institution.status_code==201,institution.text
     institution_id=institution.json()['id']
-    assert client.post(f'/finance/institutions/{institution_id}/verify',headers=admin).status_code==200
     application_video=upload_loan_video(farmer,farm_id,'loan_application')
     application=client.post(f'/farms/{farm_id}/loan-applications',json={'institution_id':institution_id,'requested_ghs':'10000.00','term_months':12,'purpose':'Feed and fingerlings for tilapia farming','share_report':True,'evidence_id':application_video},headers=farmer)
     assert application.status_code==201,application.text

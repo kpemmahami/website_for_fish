@@ -1,11 +1,12 @@
 """Phase 0008: consent-based loan applications and institution appraisal (no money movement)."""
 import json
 import re
+from uuid import uuid4
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from fastapi import HTTPException, Query, Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, select, func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
@@ -26,6 +27,10 @@ class Institution(Base):
     institution_type: Mapped[str] = mapped_column(String(40), nullable=False)
     registration_number: Mapped[str] = mapped_column(String(100), nullable=False)
     account_number: Mapped[str] = mapped_column(String(100), nullable=False, default='')
+    address: Mapped[str | None] = mapped_column(String(255))
+    official_phone: Mapped[str | None] = mapped_column(String(16))
+    official_email: Mapped[str | None] = mapped_column(String(255))
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     owner_user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default='pending')
     require_disbursement_approval: Mapped[bool] = mapped_column(default=False)
@@ -80,7 +85,7 @@ class InstitutionIn(BaseModel):
         if len(account) < 3:
             raise ValueError('Account number is required')
         self.account_number = account
-        self.registration_number = account
+        self.registration_number = (self.registration_number or account).strip()
         return self
 
 class MemberIn(BaseModel):
@@ -115,6 +120,36 @@ PERMISSION_ROLES = {
     'disburse': ('owner', 'officer', 'disbursement'),
     'repay': ('owner', 'officer', 'collections'),
 }
+
+
+def institution_login_status(db, user):
+    from .institution_branches import InstitutionBranch
+
+    rows = db.execute(select(Institution.id, Institution.status, InstitutionMember.status, InstitutionMember.branch_id,
+                             InstitutionBranch.active).join(
+        InstitutionMember, InstitutionMember.institution_id == Institution.id,
+    ).outerjoin(InstitutionBranch, (InstitutionBranch.id == InstitutionMember.branch_id) &
+                (InstitutionBranch.institution_id == Institution.id)).where(
+        InstitutionMember.user_id == user.id, InstitutionMember.role.in_(PERMISSION_ROLES['view']),
+    )).all()
+    for institution_id, status, membership, branch, active in rows:
+        if status == 'verified' and membership == 'active' and (branch is None or active):
+            return institution_id
+    if any(status in ('pending', 'under_review', 'more_info_required') and membership == 'active'
+           for _, status, membership, _, _ in rows):
+        raise HTTPException(403, 'Your financial institution is awaiting approval. Please contact the platform administrator.')
+    if any(status == 'approved' and membership == 'active' for _, status, membership, _, _ in rows):
+        raise HTTPException(403, 'Your financial institution is awaiting activation. Please contact the Super Admin.')
+    raise HTTPException(403, 'Your account has been deactivated. Please contact the administrator.')
+
+
+def revoke_institution_sessions(db, institution_id):
+    member_ids = select(InstitutionMember.user_id).where(InstitutionMember.institution_id == institution_id)
+    db.execute(update(User).where(or_(User.id.in_(member_ids), User.id == select(
+        Institution.owner_user_id,
+    ).where(Institution.id == institution_id).scalar_subquery())).values(
+        session_generation=uuid4().hex, recovery_requested_at=None,
+    ).execution_options(synchronize_session=False))
 
 
 def member(db, institution_id, user_id, permission='view'):
@@ -159,7 +194,8 @@ def require_application_scope(db, application, user_id):
 def institution_view(x):
     account_number = getattr(x, 'account_number', None) or x.registration_number
     return {'id':x.id,'name':x.name,'institution_type':x.institution_type,
-            'registration_number':account_number,'account_number':account_number,'status':x.status,
+            'registration_number':x.registration_number,'account_number':account_number,'status':x.status,
+            'created_at': x.created_at, 'activated_at': x.activated_at,
             'require_disbursement_approval':x.require_disbursement_approval}
 
 
@@ -511,9 +547,16 @@ def build_appraisal_snapshot(farm_id, user, db, data):
     }
 
 
+class InstitutionProfile(InstitutionIn):
+    address: str = Field(min_length=3, max_length=255)
+    official_phone: PhoneNumber
+    official_email: EmailStr
+
+
 class InstitutionRegistration(Register):
+    password: str = Field(min_length=20, max_length=128)
     phone_number: PhoneNumber
-    institution: InstitutionIn
+    institution: InstitutionProfile
 
 
 def add_institution(data, user, db):
@@ -527,14 +570,22 @@ def add_institution(data, user, db):
 @app.post('/finance/admin/institutions', status_code=201, tags=['Financial institutions and loan appraisal'])
 def register_institution(data: InstitutionRegistration, administrator: CurrentUser, db: Db):
     require_platform_admin(administrator)
+    from .main import check_institution_password
+
+    check_institution_password(data.password)
     user = new_user(data, 'institution')
     user.initial_password_required = True
+    user.is_suspended = True
+    user.institution_activation_required = True
+    user.temporary_password_expires_at = now() + timedelta(days=7)
     assign_phone_number(db, user, data.phone_number)
     db.add(user)
     try:
         db.flush()
         institution = add_institution(data.institution, user, db)
         audit(db, administrator, 'provision', 'finance_institution', institution.id)
+        audit(db, administrator, 'create_institution_administrator', 'ordinary_account', user.id,
+              json.dumps({'institution_id': institution.id}))
         db.commit()
     except IntegrityError as error:
         db.rollback()
@@ -575,15 +626,15 @@ def decide_institution(institution_id, status, user, db, reason=None):
     ).values(status=status))
     if result.rowcount != 1:
         raise HTTPException(409, 'Institution already reviewed')
-    audit(db, user, 'verify' if status == 'verified' else 'reject',
-          'finance_institution', institution_id, json.dumps({'reason': reason}) if reason else '{}')
+    audit(db, user, 'verify' if status == 'approved' else 'reject',
+          'finance_institution', institution_id, json.dumps({'status': status, 'reason': reason}))
     db.commit()
     return institution_view(institution)
 
 
 @app.post('/finance/institutions/{institution_id}/verify', tags=['Financial institutions and loan appraisal'])
 def verify_institution(institution_id: int, user: CurrentUser, db: Db):
-    return decide_institution(institution_id, 'verified', user, db)
+    return decide_institution(institution_id, 'approved', user, db)
 
 
 @app.post('/finance/institutions/{institution_id}/reject', tags=['Financial institutions and loan appraisal'])
@@ -591,11 +642,12 @@ def reject_institution(institution_id: int, data: RejectionIn, user: CurrentUser
     return decide_institution(institution_id, 'rejected', user, db, data.reason.strip())
 
 
-InstitutionStatus = Literal['pending', 'under_review', 'more_info_required', 'verified', 'rejected', 'suspended']
+InstitutionStatus = Literal['pending', 'under_review', 'more_info_required', 'approved', 'verified', 'rejected', 'suspended']
 INSTITUTION_TRANSITIONS = {
-    'pending': {'under_review', 'more_info_required', 'verified', 'rejected'},
-    'under_review': {'more_info_required', 'verified', 'rejected'},
-    'more_info_required': {'under_review', 'verified', 'rejected'},
+    'pending': {'under_review', 'more_info_required', 'approved', 'rejected'},
+    'under_review': {'more_info_required', 'approved', 'rejected'},
+    'more_info_required': {'under_review', 'approved', 'rejected'},
+    'approved': {'verified'},
     'verified': {'suspended'},
     'suspended': {'verified'},
 }
@@ -611,9 +663,16 @@ def list_institution_reviews(user: CurrentUser, db: Db):
 
     require_platform_admin(user)
     owner_access = is_platform_owner(user, db)
-    return [{**institution_view(row), **({'owner_user_id': row.owner_user_id} if owner_access else {})} for row in db.scalars(
-        select(Institution).order_by(Institution.created_at.desc(), Institution.id.desc())
-    )]
+    rows = db.execute(select(Institution, User.is_suspended, User.institution_activation_required).join(
+        User, User.id == Institution.owner_user_id,
+    ).order_by(Institution.created_at.desc(), Institution.id.desc())).all()
+    return [{
+        **institution_view(row), 'address': row.address, 'official_phone': row.official_phone,
+        'official_email': row.official_email,
+        'administrator_status': 'awaiting activation' if activation_required else 'deactivated' if suspended else 'active',
+        **({'owner_user_id': row.owner_user_id} if owner_access else {}),
+    } for row, suspended, activation_required in rows]
+
 
 
 @app.get('/finance/admin/institutions/history', tags=['Financial institutions and loan appraisal'])
@@ -651,16 +710,20 @@ def update_institution_status(institution_id: int, data: InstitutionStatusIn, us
     if institution is None:
         raise HTTPException(404, 'Institution not found')
     previous = institution.status
-    if previous == 'suspended' or data.status == 'suspended':
+    if previous == 'suspended' or data.status in ('suspended', 'verified'):
         from .administration import require_platform_owner
         require_platform_owner(user, db)
     if data.status not in INSTITUTION_TRANSITIONS.get(previous, set()):
         raise HTTPException(409, 'This status change is unavailable')
     changed = db.execute(update(Institution).where(
         Institution.id == institution_id, Institution.status == previous,
-    ).values(status=data.status))
+    ).values(status=data.status, **({'activated_at': now()} if data.status == 'verified' else {})))
     if changed.rowcount != 1:
         raise HTTPException(409, 'Institution status changed during review')
+    if data.status == 'suspended':
+        revoke_institution_sessions(db, institution_id)
+    if data.status == 'verified':
+        audit(db, user, 'activate_institution', 'finance_institution', institution_id)
     audit(db, user, 'change_status', 'finance_institution', institution_id, json.dumps({
         'previous_status': previous, 'status': data.status, 'reason': data.reason.strip(),
     }))

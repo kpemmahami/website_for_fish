@@ -74,9 +74,23 @@ Phase 2N is included in the combined program. See the [supplementary traceabilit
 
 ### Super Admin account lifecycle
 
+On 2 December 2026, the isolated local portal accepted Platform Owner requests for all four account status lists, account details, and activity through the web proxy. An ordinary farmer received HTTP 403 on the account directory. The institution password-change release replaces the earlier verified setup email and SMS sign-in flow.
+
 - [ ] Verify the Platform Owner's User Account Management pages on the original site. Check pending, active, deactivated and rejected accounts, account details, and activity history. Confirm an ordinary account cannot use the management routes.
 - [ ] Approve or reject an isolated pending farmer. Deactivate and reactivate an isolated account and confirm an old session stays revoked. Confirm existing institution and farm roles still govern access.
-- [ ] With an approved institution test account that has a previously verified phone and needs first-time setup, independently verify its saved email, send a setup link, and check delivery, one-time redemption and the MFA challenge on subsequent sign-in. Confirm the action rejects accounts without an already verified phone.
+
+### Financial institution authentication and password change
+
+- [x] On a disposable database, use the desktop web portal to register a fictional institution, approve it, activate it, and activate its administrator account.
+- [x] On a mobile-width web browser, sign in with the temporary password, confirm that a staff deep link stays behind the password change page, then complete the change and reach the dashboard. Confirm that the temporary password fails, the permanent password works on repeat sign-in, and the browser makes no institution SMS or email verification request.
+- [x] Run the Flutter widget test for the mandatory password change and the regression suite. The widget issued a restricted-session request on first sign-in and sent the required current password, new password, and confirmation without an SMS code. All 11 Flutter tests passed and analysis found no issues.
+- [x] Rehearse `0048_farm_staff_members` to `0049_institution_auth` and the schema downgrade on populated disposable SQLite and PostgreSQL databases. Compare existing accounts, hashes, verification timestamps, institutions, memberships, farm and loan application records across the round trip. Confirm that an established user signs in, a legacy temporary account still needs setup and an unapproved institution remains blocked.
+- [x] Run all 100 backend tests on isolated SQLite and PostgreSQL. Both runs passed, including credential validation before account status disclosure, password-policy rejection, session revocation, assisted resets, staff access, provider-independent login, both authorized CORS origins, and lending regression coverage.
+- [x] Run the frontend regression suite and production build. All 12 frontend tests passed, including the institution sign-in and password-change error messages, and the build succeeded.
+- [ ] Review legacy temporary accounts with ambiguous approval or membership and identify a secure credential handoff for the institution operators.
+- [ ] After release approval, repeat the signed-in workflow on both authorized Render frontend addresses and the updated native Android app against a staged database. Check the assisted reset and reactivation steps on isolated accounts before production acceptance.
+
+See the [implementation and deployment report](README.md#institution-authentication-and-first-time-password-change) for the workflow, migration, configuration, and rollback procedure.
 
 The `0047_sms_deliveries` to `0048_farm_staff_members` upgrade passed on populated disposable PostgreSQL and committed in production. Release `7f3dd79` went live on both Render services. The public API reported readiness and published the staff roster route, and the frontend served the deposit comparison. The operator confirmed hosted sign-in, SMS verification, password reset and the Android capture, offline queue and sync tests.
 

@@ -23,6 +23,14 @@ def test_password_recovery(portal, monkeypatch):
         user = new_user(Register(full_name='Recovery Test', email=email, password=old_password), portal)
         db.add(user)
         db.flush()
+        if portal == 'institution':
+            from app.lending import Institution, InstitutionMember
+
+            institution = Institution(name='Recovery Bank', institution_type='bank', registration_number='RECOVERY',
+                                      owner_user_id=user.id, status='verified')
+            db.add(institution)
+            db.flush()
+            db.add(InstitutionMember(institution_id=institution.id, user_id=user.id, role='owner'))
         expires = datetime.now(timezone.utc) + timedelta(minutes=15)
         legacy = jwt.encode({'sub': str(user.id), 'exp': expires}, SECRET_KEY, algorithm='HS256')
         expired = jwt.encode({

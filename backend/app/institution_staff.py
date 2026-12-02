@@ -1,6 +1,7 @@
 """Institution-scoped staff provisioning and membership lifecycle."""
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 from typing import Literal
 
 from fastapi import HTTPException
@@ -39,7 +40,9 @@ class StaffInvitation(Base):
 
 
 class CreateStaffIn(Register):
+    password: str = Field(min_length=20, max_length=128)
     phone_number: PhoneNumber
+    branch_id: int | None = Field(default=None, gt=0)
     department: str | None = Field(default=None, max_length=120)
     job_title: str | None = Field(default=None, max_length=120)
     role: StaffRole
@@ -84,18 +87,25 @@ def list_staff(institution_id: int, user: CurrentUser, db: Db):
 @app.post(ROOT, status_code=201, tags=TAG)
 def create_staff(institution_id: int, data: CreateStaffIn, user: CurrentUser, db: Db):
     member(db, institution_id, user.id, 'manage_staff')
+    from .institution_branches import validate_branch
+    from .main import check_institution_password
+
+    validate_branch(db, institution_id, data.branch_id)
+    check_institution_password(data.password)
     staff_user = new_user(data, 'institution')
     staff_user.initial_password_required = True
+    staff_user.activated_at = datetime.now(timezone.utc)
+    staff_user.temporary_password_expires_at = staff_user.activated_at + timedelta(days=7)
     assign_phone_number(db, staff_user, data.phone_number)
     db.add(staff_user)
     try:
         db.flush()
         db.add(InstitutionMember(
-            institution_id=institution_id, user_id=staff_user.id, role=data.role,
+            institution_id=institution_id, user_id=staff_user.id, role=data.role, branch_id=data.branch_id,
             department=data.department, job_title=data.job_title,
         ))
         staff_change(db, user, 'create_staff', institution_id, {
-            'user_id': staff_user.id, 'role': data.role,
+            'user_id': staff_user.id, 'role': data.role, 'branch_id': data.branch_id,
         })
         db.commit()
     except IntegrityError as error:
@@ -124,6 +134,10 @@ def update_staff(institution_id: int, staff_user_id: int, data: MembershipUpdate
     ).values(**after))
     if result.rowcount != 1:
         raise HTTPException(409, 'Staff access changed. Refresh and try again.')
+    if after.get('status') in ('suspended', 'removed'):
+        db.execute(update(User).where(User.id == staff_user_id).values(
+            session_generation=uuid4().hex, recovery_requested_at=None,
+        ))
     staff_change(db, user, 'update_staff_access', institution_id, {'user_id': staff_user_id, 'before': before, 'after': after})
     db.commit()
     return {'user_id': staff_user_id, 'role': row.role, 'status': row.status}

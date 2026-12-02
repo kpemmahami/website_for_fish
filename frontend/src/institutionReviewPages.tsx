@@ -3,7 +3,8 @@ import {ArrowUpRight, Building2, CirclePlus, History, ShieldCheck} from 'lucide-
 
 const views = [
   ['pending', 'Pending institution approvals'],
-  ['verified', 'Approved financial institutions'],
+  ['approved', 'Institutions awaiting activation'],
+  ['verified', 'Active financial institutions'],
   ['rejected', 'Rejected financial institutions'],
   ['suspended', 'Suspended financial institutions'],
   ['all', 'All financial institutions'],
@@ -16,6 +17,11 @@ export interface Institution {
   institution_type: string;
   registration_number: string;
   owner_user_id?: number;
+  administrator_status?: string;
+  address?: string;
+  official_phone?: string;
+  official_email?: string;
+  activated_at?: string;
 }
 
 const awaitingDecision = (status: string) => ['pending', 'under_review', 'more_info_required'].includes(status);
@@ -73,7 +79,7 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
           {owner && row.owner_user_id != null && <a className="primary" href={`#admin/accounts/details/${row.owner_user_id}`}>
             <ShieldCheck size={17} aria-hidden="true"/>Manage account access</a>}
           <a className="outline small" href={'#admin/institutions/details/'+row.id}>View details</a>
-          {(awaitingDecision(row.status) || (owner && ['verified','suspended'].includes(row.status))) &&
+          {(awaitingDecision(row.status) || (owner && ['approved','verified','suspended'].includes(row.status))) &&
             <a className="outline small" href={'#admin/institutions/review/'+row.id}>
               {awaitingDecision(row.status) ? 'Review application' : 'Review institution status'}
             </a>}
@@ -95,10 +101,11 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
     if (row.status === 'pending' || row.status === 'more_info_required') actions.under_review = 'Start review';
     if (row.status === 'pending' || row.status === 'under_review') actions.more_info_required = 'Request more information';
     if (awaitingDecision(row.status)) {
-      actions.verified = 'Approve';
+      actions.approved = 'Approve';
       actions.rejected = 'Reject';
     }
-    if (owner && row.status === 'verified') actions.suspended = 'Suspend';
+    if (owner && row.status === 'approved') actions.verified = 'Activate';
+    if (owner && row.status === 'verified') actions.suspended = 'Deactivate';
     if (owner && row.status === 'suspended') actions.verified = 'Reactivate';
   }
   return <section className="panel institution-panel">
@@ -107,7 +114,14 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
     <dl>
       <dt>Institution type</dt><dd>{row.institution_type}</dd>
       <dt>Registration reference</dt><dd>{row.registration_number}</dd>
-      <dt>Status</dt><dd>{statusLabel(row.status)}</dd>
+      <dt>Institution approval</dt><dd>{['approved', 'verified', 'suspended'].includes(row.status) ? 'Approved' : statusLabel(row.status)}</dd>
+      <dt>Institution activation</dt><dd>{row.status === 'verified' ? 'Active' : 'Inactive'}</dd>
+      {row.activated_at && <><dt>Activated</dt><dd>{new Date(row.activated_at).toLocaleString()}</dd></>}
+      {row.administrator_status && <><dt>Administrator account</dt><dd>{row.administrator_status}</dd></>}
+      {Object.entries({'Official address': row.address, 'Official telephone': row.official_phone,
+        'Official email': row.official_email}).map(([label, value]) => value &&
+        <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+
     </dl>
     <div className="institution-actions">
     <a className="outline" href={'#admin/institutions/history/'+row.id}>View approval history</a>

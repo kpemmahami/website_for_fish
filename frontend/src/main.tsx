@@ -1,3 +1,4 @@
+import {generateInstitutionTemporaryPassword, isCommonInstitutionPassword} from './institutionPasswords';
 import {AquaFarmDemo} from './aquaFarmDemo';
 import {DisbursementReviews} from './disbursementReviews';
 import {InstitutionPeriods} from './institutionPeriods';
@@ -379,8 +380,6 @@ function App(){
  const [needsAuthenticator,setNeedsAuthenticator]=useState(false);
  const [useRecoveryCode,setUseRecoveryCode]=useState(false);
  const [initialPasswordToken,setInitialPasswordToken]=useState('');
- const [institutionMfaToken,setInstitutionMfaToken]=useState('');
- const [institutionSetupDestination,setInstitutionSetupDestination]=useState('');
  useEffect(()=>{
    if(administratorContactToken)window.history.replaceState(null,'',window.location.pathname+window.location.search);
  },[administratorContactToken]);
@@ -1049,14 +1048,6 @@ function App(){
        });
        if(portal==='institution'&&result.initial_password_token){
          setInitialPasswordToken(result.initial_password_token);
-         setInstitutionSetupDestination('');
-         setShowLoginPassword(false);
-         setForm({email:identifier});
-         return;
-       }
-       if(portal==='institution'&&result.institution_mfa_token){
-         setInstitutionMfaToken(result.institution_mfa_token);
-         setInstitutionSetupDestination('');
          setShowLoginPassword(false);
          setForm({email:identifier});
          return;
@@ -1360,50 +1351,46 @@ function App(){
   {kind:'financial',label:'Financial analysis',description:'Recorded costs, cost per kg and recommended prices',csv:'analytics/financial.csv'},
   {kind:'bank-ready',label:'Investment-ready report',description:'Production, sales, costs, receivables and evidence caveats',csv:'bank-ready.csv'},
  ];
- if(initialPasswordToken||institutionMfaToken)return <div className="authwrap"><div className="authcard">
-   <h1>{initialPasswordToken?'Set your institution password':'Verify institution sign-in'}</h1>
-   <p>{institutionSetupDestination
-     ? `Enter the SMS code sent to ${institutionSetupDestination}.`
-     : 'Request a code at the mobile number saved on your account.'}</p>
-   {error&&<ErrorNotice message={error} dismiss={()=>setError('')}/>}
-   <button type="button" className="outline" disabled={busy} onClick={async()=>{
-     setBusy(true);setError('');
-     try{
-       const path=initialPasswordToken?'/auth/institution/initial-password/verification':'/auth/institution/mfa/request';
-       const result=await json(path,{token:initialPasswordToken||institutionMfaToken});
-       setInstitutionSetupDestination(result.destination);
-       setForm({...form,institution_setup_code:''});
-     }catch(problem){setError(String(problem))}
-     finally{setBusy(false)}
-   }}>{institutionSetupDestination?'Resend SMS code':'Send SMS code'}</button>
-   {institutionSetupDestination&&<form onSubmit={async event=>{
-     event.preventDefault();setError('');
-     if(initialPasswordToken&&form.password!==form.confirm_password){setError('The passwords do not match.');return}
-     setBusy(true);
-     try{
-       const path=initialPasswordToken?'/auth/institution/initial-password':'/auth/institution/mfa/confirm';
-       const result=await json(path,{
-         token:initialPasswordToken||institutionMfaToken,code:form.institution_setup_code,
-         ...(initialPasswordToken?{password:form.password}:{}),
-       });
-       sessionStorage.setItem('aquafarm_token',result.access_token);
-       setInitialPasswordToken('');setInstitutionMfaToken('');setForm({});setNotice('');setPage('lender');setToken(result.access_token);
-     }catch(problem){setError(String(problem))}
-     finally{setBusy(false)}
-   }}>
-     {field('institution_setup_code','SMS verification code','text',{
-       required:true,pattern:'[0-9]{6}',maxLength:6,inputMode:'numeric',autoComplete:'one-time-code',
-     })}
-     {initialPasswordToken&&<>
-       {field('password','New password','password',{required:true,minLength:12,maxLength:128,autoComplete:'new-password'})}
-       {field('confirm_password','Confirm new password','password',{required:true,minLength:12,maxLength:128,autoComplete:'new-password'})}
-     </>}
-     <button className="primary" disabled={busy}>{initialPasswordToken?'Set password':'Verify and sign in'}</button>
-   </form>}
-   <button className="textbutton" type="button" disabled={busy} onClick={()=>{
-     setInitialPasswordToken('');setInstitutionMfaToken('');setForm({email:form.email});setError('');
-   }}>Back to sign in</button>
- </div></div>;
+ if(initialPasswordToken){
+   const password = String(form.password ?? '');
+   const strong = password.length >= 16 && !isCommonInstitutionPassword(password);
+   return <div className="authwrap"><div className="authcard">
+     <h1>Change password</h1>
+     <p>Welcome to AquaFarm Manager Ghana. For security purposes, you are required to change your temporary password before accessing your financial institution dashboard.</p>
+     {error&&<ErrorNotice message={error} dismiss={()=>setError('')}/>}
+     <form onSubmit={async event=>{
+       event.preventDefault();setError('');
+       if(password!==form.confirm_password){setError('The new passwords do not match.');return}
+       if(password===form.current_password){setError('Choose a password different from the temporary password.');return}
+       if(isCommonInstitutionPassword(password)){setError('Choose a less common password or a longer passphrase.');return}
+       setBusy(true);
+       try{
+         const result=await json('/auth/institution/initial-password',{
+           token:initialPasswordToken,current_password:form.current_password,password,confirm_password:form.confirm_password,
+         });
+         sessionStorage.setItem('aquafarm_token',result.access_token);
+         window.location.hash='institution';
+         setInitialPasswordToken('');setForm({});setShowLoginPassword(false);setPage('lender');setToken(result.access_token);
+         setNotice('Your password has been changed successfully. Welcome to your financial institution dashboard.');
+       }catch(problem){setError(String(problem))}
+       finally{setBusy(false)}
+     }}>
+       {field('current_password','Current temporary password',showLoginPassword?'text':'password',{required:true,maxLength:128,autoComplete:'current-password'})}
+       {field('password','New password',showLoginPassword?'text':'password',{required:true,minLength:12,maxLength:128,autoComplete:'new-password'})}
+       {field('confirm_password','Confirm new password',showLoginPassword?'text':'password',{required:true,minLength:12,maxLength:128,autoComplete:'new-password'})}
+       <button className="textbutton" type="button" aria-pressed={showLoginPassword}
+         onClick={()=>setShowLoginPassword(!showLoginPassword)}>{showLoginPassword?'Hide passwords':'Show passwords'}</button>
+       <p>Use 12 to 128 characters. A long, unique passphrase works well.</p>
+       {password&&<p role="status">Password strength {strong?'strong':password.length>=12&&!isCommonInstitutionPassword(password)?'fair':'weak'}</p>}
+       <button className="primary" disabled={busy}>Change password</button>
+     </form>
+     <button className="textbutton" type="button" disabled={busy} onClick={async()=>{
+       setBusy(true);
+       await json('/auth/institution/initial-password/logout',{token:initialPasswordToken}).catch(()=>null);
+       logout();
+     }}>Logout</button>
+   </div></div>;
+ }
  if(adminEnrollment)return <div className="authwrap"><div className="authcard">
    <h1>Set up your authenticator</h1>
    <p>Add a time-based account in your authenticator app for {adminEnrollment.account_email}. Enter this setup key in the app.</p>
@@ -2222,16 +2209,27 @@ function App(){
  <form className="farmform" autoComplete="off" onSubmit={e=>formSubmit(e,'/finance/admin/institutions',{
    full_name:form.institution_admin_name,email:form.institution_admin_email,password:form.institution_admin_password,
    phone_number:form.institution_admin_phone,
-   institution:{name:form.institution_name,institution_type:form.institution_type,account_number:form.institution_reference}
+   institution:{name:form.institution_name,institution_type:form.institution_type,registration_number:form.institution_reference,
+     address:form.institution_address,official_phone:form.institution_phone,official_email:form.institution_email}
  },()=>{setForm({});window.location.hash="admin/institutions"})}>
    {field('institution_name','Official institution name','text',{required:true,minLength:3,maxLength:180})}
    {dropdown('institution_type','Institution type',[{value:'bank',label:'Commercial bank'},{value:'rural_bank',label:'Rural or community bank'},{value:'microfinance',label:'Microfinance'},{value:'credit_union',label:'Credit union'},{value:'other',label:'Other'}])}
-   {field('institution_reference','Institution registration or account reference','text',{required:true,minLength:3,maxLength:100})}
+   {field('institution_reference','Institution registration or licence reference','text',{required:true,minLength:3,maxLength:100})}
+   {field('institution_address','Official institution address','text',{required:true,minLength:3,maxLength:255})}
+   {field('institution_phone','Official institution telephone','tel',{required:true,maxLength:64})}
+   {field('institution_email','Official institution email','email',{required:true,maxLength:255})}
    {field('institution_admin_name','Initial administrator full name','text',{required:true,maxLength:120})}
    {field('institution_admin_email','Initial administrator official email','email',{required:true})}
    {field('institution_admin_phone','Initial administrator mobile phone','tel',{required:true,maxLength:64})}
-   {field('institution_admin_password','Temporary administrator password','password',{required:true,minLength:8,maxLength:128,autoComplete:'new-password'})}
-   <button className="primary" disabled={busy}>Register institution</button>
+   <p>The initial administrator signs in with their email address or mobile phone number.</p>
+   <button type="button" className="outline" onClick={()=>setForm({...form,institution_admin_password:generateInstitutionTemporaryPassword()})}>
+     Generate temporary password
+   </button>
+   {form.institution_admin_password&&<label className="field">Temporary administrator password
+     <input readOnly value={form.institution_admin_password} autoComplete="off" onFocus={event=>event.target.select()}/>
+   </label>}
+   <p>Save the generated password in your approved secure channel before registration. Share it with the authorized recipient after approval and activation.</p>
+   <button className="primary" disabled={busy||!form.institution_admin_password}>Register institution</button>
  </form>
  </section>}
  {/^institutions\/history(?:\/\d+)?$/.test(adminView)&&

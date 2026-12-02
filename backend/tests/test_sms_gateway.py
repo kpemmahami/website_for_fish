@@ -181,47 +181,30 @@ def test_otp_sandbox_fails_closed_and_resend_is_limited(arkesel, monkeypatch):
     assert client.post(root+'/confirm', headers=owner, json={'code': code}).status_code == 400
 
 
-def test_institution_login_unlocks_only_after_arkesel_code_confirmation(arkesel, monkeypatch):
+def test_verified_institution_phone_does_not_require_sms_on_login(monkeypatch):
+    from app.lending import Institution, InstitutionMember
+
     email = 'arkesel-institution-sign-in@example.com'
-    phone = next_test_phone()
     with SessionLocal.begin() as db:
         user = new_user(Register(**credentials(email)), 'institution')
-        user.phone_number = phone
+        user.phone_number = next_test_phone()
         user.phone_verified_at = datetime.now(timezone.utc)
         db.add(user)
+        db.flush()
+        institution = Institution(name='Previously Verified Bank', institution_type='bank',
+                                  registration_number='VERIFIED-PHONE', owner_user_id=user.id, status='verified')
+        db.add(institution)
+        db.flush()
+        db.add(InstitutionMember(institution_id=institution.id, user_id=user.id, role='owner'))
 
-    messages = []
-
-    def provider(method, url, **kwargs):
-        assert method == 'POST' and url == 'https://sms.arkesel.com/api/v2/sms/send'
-        assert kwargs['json']['recipients'] == [phone[1:]]
-        assert kwargs['json']['sandbox'] is False
-        messages.append(kwargs['json']['message'])
-        return httpx.Response(200, json={'status': 'success', 'data': [
-            {'recipient': phone[1:], 'id': '550e8400-e29b-41d4-a716-446655440004'},
-        ]})
+    def provider(*args, **kwargs):
+        pytest.fail('Ordinary institution sign-in contacted the SMS provider')
 
     monkeypatch.setattr(httpx, 'request', provider)
     login = client.post('/auth/institution/login', json={'email': email, 'password': PASSWORD})
-    assert login.status_code == 200 and 'access_token' not in login.json()
-    challenge = {'token': login.json()['institution_mfa_token']}
-    challenge_headers = {'Authorization': f"Bearer {challenge['token']}"}
-    assert client.get('/auth/me', headers=challenge_headers).status_code == 401
-    assert client.post('/auth/institution/mfa/request', json=challenge).status_code == 503
-    assert messages == []
-
-    monkeypatch.setenv('ARKESEL_SANDBOX', 'false')
-    sent = client.post('/auth/institution/mfa/request', json=challenge)
-    assert sent.status_code == 200 and len(messages) == 1
-    code = messages[0].split(': ')[1].split('.')[0]
-    assert code not in sent.text
-    assert client.get('/auth/me', headers=challenge_headers).status_code == 401
-    confirmation = {**challenge, 'code': code}
-    result = client.post('/auth/institution/mfa/confirm', json=confirmation)
-    assert result.status_code == 200
-    access_headers = {'Authorization': f"Bearer {result.json()['access_token']}"}
-    assert client.get('/auth/me', headers=access_headers).json()['email'] == email
-    assert client.post('/auth/institution/mfa/confirm', json=confirmation).status_code == 400
+    assert login.status_code == 200, login.text
+    access_headers = {'Authorization': f"Bearer {login.json()['access_token']}"}
+    assert client.get('/auth/me', headers=access_headers).json()['phone_verified_at']
 
 
 def test_financial_queue_deduplicates_and_does_not_resend_unknown(monkeypatch):

@@ -290,30 +290,3 @@ def confirm_phone_replacement(data: PhoneReplacementConfirm, user: Authenticated
             raise HTTPException(409, 'This phone number is already assigned to an account') from None
         raise
     return {'message': 'Phone number changed. Sign in again with the new number or your email.'}
-
-
-def send_institution_phone_code(db: Db, account: User, token: str, client_address: str | None = None):
-    phone = account.phone_number
-    if not phone:
-        raise HTTPException(409, 'A mobile number is required for institution password setup')
-    issue_phone_code(db, account, phone, 'institution account verification',
-                     purpose=f'institution-phone:{token}', client_address=client_address)
-    return {'destination': f'•••{phone[-4:]}'}
-
-
-def verify_institution_phone_code(db: Db, account: User, code: str, token: str) -> None:
-    challenge = db.get(AccountPhoneChallenge, account.id)
-    invalid = HTTPException(400, 'Invalid or expired institution verification code')
-    if (
-        challenge is None or challenge.previous_phone is not None or challenge.phone_number != account.phone_number
-        or not challenge.password_proof
-        or not hmac.compare_digest(challenge.password_proof, password_binding(account, f'institution-phone:{token}'))
-    ):
-        raise invalid
-    valid = hmac.compare_digest(challenge.code_digest, code_digest(
-        account.id, challenge.phone_number, challenge.nonce, code,
-    ))
-    consume_attempt(db, challenge, datetime.now(timezone.utc), valid, invalid)
-    if not valid:
-        db.commit()
-        raise invalid

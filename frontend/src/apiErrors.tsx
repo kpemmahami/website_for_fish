@@ -109,6 +109,20 @@ export class UserFacingError extends Error{
  override toString(){return this.message}
 }
 
+const institutionAccessErrors = new Set([
+ 'Your financial institution is awaiting approval. Please contact the platform administrator.',
+ 'Your financial institution is awaiting activation. Please contact the Super Admin.',
+ 'Your account has not yet been activated. Please contact the Super Admin.',
+ 'Your account has been deactivated. Please contact the administrator.',
+ 'Your temporary password has expired. Please contact the administrator for assistance.',
+]);
+const institutionPasswordErrors = new Set([
+ 'The current temporary password is incorrect.',
+ 'The new passwords do not match.',
+ 'Choose a password different from the temporary password.',
+ 'Choose a less common password or a longer passphrase.',
+]);
+
 export function friendlyApiError(path:string,method:string,status:number,detail:unknown){
  const registration=method==='POST'&&['/auth/register','/auth/farmer/register'].includes(path);
  if(registration){
@@ -120,9 +134,12 @@ export function friendlyApiError(path:string,method:string,status:number,detail:
   return 'Registration is temporarily unavailable. Please try again.';
  }
  const login=/^\/auth\/(?:[^/]+\/)?login$/.test(path);
- if(path.startsWith('/auth/institution/mfa/')){
-   if(status===400)return 'The SMS code or sign-in request is invalid or expired.';
-   if(status===503)return 'The sign-in SMS could not be sent. Try again later.';
+ const institutionLogin=path==='/auth/institution/login';
+ const institutionPasswordChange=path==='/auth/institution/initial-password';
+ if(institutionLogin&&status===401)return 'Invalid login credentials. Please check your details and try again.';
+ if(institutionLogin||institutionPasswordChange){
+   if(status===403&&typeof detail==='string'&&institutionAccessErrors.has(detail))return detail;
+   if(institutionPasswordChange&&status===422&&typeof detail==='string'&&institutionPasswordErrors.has(detail))return detail;
  }
  if(path==='/auth/admin/authenticator-enrollment'&&status===403&&detail==='The current password is incorrect')return 'The current password is incorrect.';
  if(path==='/auth/admin/authenticator-enrollment'&&status===503)return 'Setup delivery is unavailable. Contact your platform operator.';
@@ -134,11 +151,7 @@ export function friendlyApiError(path:string,method:string,status:number,detail:
    if(status===403&&detail==='The current password is incorrect')return 'The current password is incorrect.';
    if(status===503)return 'The verification SMS could not be sent. Try again later.';
  }
- if(path==='/auth/institution/initial-password'&&status===400&&detail==='Invalid or expired institution verification code')
-   return 'The SMS code is invalid or expired.';
  if(path.startsWith('/auth/institution/initial-password')&&status===400)return 'This password setup session expired or was already used. Return to sign in.';
- if(path==='/auth/institution/initial-password/verification'&&status===503)return 'The verification SMS could not be sent. Try again later.';
- if(path==='/auth/institution/initial-password'&&status===422&&detail==='Choose a password different from the initial password')return detail+'.';
  if(path==='/auth/admin/login'&&status===401&&detail==='Invalid or already used authenticator code')return 'Enter a fresh code from your authenticator app.';
  if(path==='/auth/admin/login'&&status===401&&detail==='Invalid or already used recovery code')return 'That recovery code is invalid or has already been used.';
  if(path==='/auth/admin/recovery-codes'&&status===422&&detail==='Enter a fresh code from your authenticator app')return detail+'.';

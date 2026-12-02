@@ -3,7 +3,7 @@ from pypdf import PdfReader
 from datetime import date, datetime, timedelta, timezone
 from .test_api import client, upload_loan_video
 from .test_foundation import signup
-from .test_account_access import admin_headers, register_institution
+from .test_account_access import PASSWORD, activate_institution_owner, admin_headers, complete_initial_password, enable_approved_institution, provision_institution, register_institution
 from app.automated_costing import CycleExpense
 from app.feeding import FeedLedger, FeedProduct
 from app.forecasting import ProductionPlan
@@ -26,11 +26,10 @@ def test_lending_consent_roles_and_appraisal():
     farm=client.post('/farms',json={'name':'Loan Test Farm','region':'North East','district':'Yunyoo','farm_type':'pond','species':'Tilapia'},headers=farmer)
     assert farm.status_code==201, farm.text
     fid=farm.json()['id']
-    lender,inst=register_institution('loan-lender@example.com',{'name':'Test Rural Bank','institution_type':'rural_bank','registration_number':'TEST-123'})
+    inst=provision_institution('loan-lender@example.com',{'name':'Test Rural Bank','institution_type':'rural_bank','registration_number':'TEST-123'})
     assert inst.status_code==201,inst.text
     iid=inst.json()['id']
     assert inst.json()['status']=='pending'
-    assert client.post(f'/finance/institutions/{iid}/members',json={'user_email':'loan-officer@example.com','role':'officer'},headers=lender).status_code==404
     payload={'institution_id':iid,'requested_ghs':'20000.00','term_months':12,'purpose':'Fingerlings and fish feed for next production cycle','monthly_other_income_ghs':'500.00','monthly_household_expenses_ghs':'250.00','monthly_external_debt_ghs':'100.00','share_report':True}
     assert client.post(f'/farms/{fid}/loan-applications',json=payload,headers=farmer).status_code==422
     timestamp=datetime.now(timezone.utc).isoformat()
@@ -51,8 +50,11 @@ def test_lending_consent_roles_and_appraisal():
     )
     assert invalid_video.status_code==422,invalid_video.text
     assert submit_application(fid,payload,farmer).status_code==404
-    assert client.post(f'/finance/institutions/{iid}/verify',headers=lender).status_code==403
+    assert client.post(f'/finance/institutions/{iid}/verify',headers=farmer).status_code==403
     assert client.post(f'/finance/institutions/{iid}/verify',headers=admin).status_code==200
+    enable_approved_institution(iid)
+    activate_institution_owner('loan-lender@example.com')
+    lender = complete_initial_password('loan-lender@example.com', PASSWORD)
     assert client.post(f'/finance/institutions/{iid}/members',json={'user_email':'loan-officer@example.com','role':'officer'},headers=lender).status_code==200
     assert client.post(f'/finance/institutions/{iid}/members',json={'user_email':'loan-reviewer@example.com','role':'reviewer'},headers=lender).status_code==200
     assert client.post(f'/finance/institutions/{iid}/members',json={'user_email':'loan-officer@example.com','role':'officer'},headers=lender).status_code==409
@@ -135,14 +137,12 @@ def test_lending_consent_roles_and_appraisal():
 
 def test_loan_appraisal_snapshot_includes_production_cashflow_and_privacy_boundaries():
     farmer=signup('appraisal-data-farmer@example.com')
-    admin=admin_headers()
     farm=client.post('/farms',json={'name':'Appraisal Data Farm','region':'North East','district':'Yunyoo','farm_type':'pond','species':'Tilapia'},headers=farmer)
     assert farm.status_code==201,farm.text
     farm_id=farm.json()['id']
     lender,institution=register_institution('appraisal-data-lender@example.com',{'name':'Appraisal Data Bank','institution_type':'rural_bank','registration_number':'TEST-APPRAISAL-1'})
     assert institution.status_code==201,institution.text
     institution_id=institution.json()['id']
-    assert client.post(f'/finance/institutions/{institution_id}/verify',headers=admin).status_code==200
 
     with SessionLocal() as db:
         unit=ProductionUnit(farm_id=farm_id,name='North Pond',unit_type='pond')
