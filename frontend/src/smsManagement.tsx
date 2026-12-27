@@ -1,4 +1,6 @@
 import {useEffect, useState, type FormEvent} from 'react';
+import {BadgeCheck, CalendarDays, ChartColumn, ClipboardList, FileText, History, MessageSquare, Send, Settings, Wallet, XCircle} from 'lucide-react';
+import {DashboardAction} from './dashboardAction';
 
 const pages = {
   dashboard: 'SMS dashboard', gateway: 'Gateway status', balance: 'SMS balance',
@@ -8,6 +10,12 @@ const pages = {
 } as const;
 
 type Page = keyof typeof pages;
+const smsActions = {
+  gateway: [MessageSquare, 'blue'], balance: [Wallet, 'green'], test: [Send, 'plum'],
+  history: [History, 'blue'], delivered: [BadgeCheck, 'green'], failed: [XCircle, 'amber'],
+  usage: [ChartColumn, 'plum'], audit: [ClipboardList, 'blue'], templates: [FileText, 'green'],
+  scheduled: [CalendarDays, 'amber'], settings: [Settings, 'plum'],
+} as const;
 type Delivery = {id: number; category: string; state: string; message_id: string | null; created_at: string;
   updated_at: string; message_count: number | null; operator_id: number | null};
 type Data = {items?: Delivery[]; has_more?: boolean; ready?: boolean; reason?: string; provider?: string; sandbox?: boolean;
@@ -80,9 +88,9 @@ export function SmsManagement({view, api}: {view: string; api: Api}) {
 
   return <section className="panel">
     <h2>{pages[page]}</h2>
-    {page === 'dashboard' ? <nav className="farmactions" aria-label="SMS management">
-      {Object.entries(pages).filter(([key]) => key !== 'dashboard').map(([key, label]) =>
-        <a className="outline" key={key} href={'#admin/sms/'+key}>{label}</a>)}
+    {page === 'dashboard' ? <nav className="dashboard-shortcuts" aria-label="SMS management">
+      {(Object.keys(smsActions) as (keyof typeof smsActions)[]).map(key =>
+        <DashboardAction key={key} icon={smsActions[key][0]} tone={smsActions[key][1]} href={'#admin/sms/'+key} title={pages[key]}/>)}
     </nav> : <a className="outline" href="#admin/sms">Back to SMS dashboard</a>}
     {error && <p role="alert" className="alert">{error}</p>}
     {page !== 'test' && !data && !error && !invalidRange && <p role="status">Loading SMS information…</p>}

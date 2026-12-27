@@ -1,4 +1,6 @@
 import {ProcessingEvidenceLibrary} from './processingEvidence';
+import {Boxes, Calculator, ClipboardList, Fish, Package, Receipt, ShoppingBasket, SlidersHorizontal, TrendingUp, Users} from 'lucide-react';
+import {DashboardAction} from './dashboardAction';
 
 import {useCallback,useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {ErrorNotice} from './apiErrors';
@@ -19,6 +21,12 @@ const sections=[
  ['staff','Processing Staff','Assign permissions to staff with existing accounts.'],
 ] as const;
 type View='overview'|typeof sections[number][0];
+const processingActions = {
+ batches: [ClipboardList, 'green'], raw: [Fish, 'blue'], methods: [SlidersHorizontal, 'plum'],
+ expenses: [Receipt, 'amber'], packaging: [Package, 'green'], inventory: [Boxes, 'blue'],
+ pricing: [Calculator, 'amber'], sales: [ShoppingBasket, 'plum'], reports: [TrendingUp, 'green'],
+ staff: [Users, 'blue'],
+} as const;
 const root='/processing';
 const today=()=>new Date().toISOString().slice(0,10);
 const money=(value:unknown)=>value==null?'Unavailable':new Intl.NumberFormat('en-GH',{style:'currency',currency:'GHS'}).format(Number(value));
@@ -169,8 +177,12 @@ export function ProcessingWorkspace({load,api,download,farmId,initial,onBusiness
      ['Finished inventory value',lots.some(row=>row.inventory_value_ghs==null)?'Incomplete':money(lots.reduce((sum,row)=>sum+Number(row.inventory_value_ghs),0))]]:[]),
     ['Recorded waste and spoilage',num(batches.reduce((sum,row)=>sum+Number(row.mass_balance.waste_kg||0)+Number(row.mass_balance.spoilage_kg||0),0))+' kg'],
    ] as const).map(([name,value])=><div className="stat" key={name}><small>{name}</small><strong>{value}</strong></div>)}</div>
-   <div className="production-grid">{sections.filter(([key])=>key==='staff'?business.is_owner:!pagePermission[key]||may(pagePermission[key]!)).map(([key,title,description])=><button type="button" className="production-card" key={key} onClick={()=>key==='staff'&&onStaffManagement?onStaffManagement():go(key)}>
-    <strong>{title}</strong><span>{key==='staff'&&onStaffManagement?'Create accounts and assign access in Staff Management.':description}</span></button>)}</div>
+   <div className="dashboard-shortcuts">{sections.filter(([key])=>key==='staff'?business.is_owner:!pagePermission[key]||may(pagePermission[key]!)).map(([key,title,description])=>{
+    const [icon,tone] = processingActions[key];
+    return <DashboardAction key={key} icon={icon} tone={tone} title={title}
+      description={key==='staff'&&onStaffManagement?'Create accounts and assign access in Staff Management.':description}
+      onClick={()=>key==='staff'&&onStaffManagement?onStaffManagement():go(key)}/>;
+   })}</div>
    {settings&&<details><summary>Business settings</summary>{settings}</details>}
   </>}
   {page==='staff'&&business.is_owner&&<>

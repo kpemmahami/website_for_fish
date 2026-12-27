@@ -1,9 +1,15 @@
 import {generateInstitutionTemporaryPassword} from './institutionPasswords';
+import {CircleCheck, Clock, UserRoundX, Users, XCircle} from 'lucide-react';
+import {DashboardAction} from './dashboardAction';
 import {useEffect, useState} from 'react';
 
 const views = {all: 'All accounts', pending: 'Pending activation', active: 'Active accounts',
   deactivated: 'Deactivated accounts', rejected: 'Rejected accounts'};
 type View = keyof typeof views;
+const accountActionsByStatus = {
+  all: [Users, 'blue'], pending: [Clock, 'amber'], active: [CircleCheck, 'green'],
+  deactivated: [UserRoundX, 'plum'], rejected: [XCircle, 'amber'],
+} as const;
 type Action = 'approve' | 'reject' | 'deactivate' | 'reactivate' | 'activate' | 'reset-password';
 type Account = {id: number; full_name: string; email: string; account_type: string; status: View; has_verified_phone: boolean; is_suspended: boolean};
 type AccountDetails = Account & {created_at: string; initial_password_required: boolean; is_institution_owner: boolean;
@@ -45,8 +51,9 @@ export function AccountLifecycle({view, api}: {view: string; api: Api}) {
   }, [activityId, api, detailsId, offset, query, revision, status]);
 
   if (!status && !activityId && !detailsId) return <section className="panel"><h2>User account management</h2>
-    <div className="farmactions">{Object.entries(views).map(([key, text]) =>
-      <a className="outline" key={key} href={`#admin/accounts/${key}`}>{text}</a>)}</div></section>;
+    <div className="dashboard-shortcuts">{(Object.keys(views) as View[]).map(key =>
+      <DashboardAction key={key} icon={accountActionsByStatus[key][0]} tone={accountActionsByStatus[key][1]}
+        href={`#admin/accounts/${key}`} title={views[key]}/>)}</div></section>;
 
   function choose(account: Account, action: Action) {
     setChoice({account, action}); setReason(''); setVerified(false); setTemporaryPassword(''); setNotice(''); setError('');

@@ -1,13 +1,13 @@
 import {useEffect, useState} from 'react';
-import {ArrowUpRight, Building2, CirclePlus, History, ShieldCheck} from 'lucide-react';
+import {ArrowUpRight, Building2, CirclePlus, History, ShieldCheck, Clock, CircleCheck, CirclePause, CircleX, Landmark} from 'lucide-react';
 
 const views = [
-  ['pending', 'Pending institution approvals'],
-  ['approved', 'Institutions awaiting activation'],
-  ['verified', 'Active financial institutions'],
-  ['rejected', 'Rejected financial institutions'],
-  ['suspended', 'Suspended financial institutions'],
-  ['all', 'All financial institutions'],
+  ['pending', 'Pending institution approvals', Clock, 'amber'],
+  ['approved', 'Institutions awaiting activation', ShieldCheck, 'blue'],
+  ['verified', 'Active financial institutions', CircleCheck, 'green'],
+  ['rejected', 'Rejected financial institutions', CircleX, 'plum'],
+  ['suspended', 'Suspended financial institutions', CirclePause, 'amber'],
+  ['all', 'All financial institutions', Landmark, 'blue'],
 ] as const;
 
 export interface Institution {
@@ -49,7 +49,8 @@ export function InstitutionReviewPages({view, rows, owner, search, setSearch, bu
       </div>
     </div>
     <div className="institution-shortcuts">
-      {views.map(([key, label]) => <a key={key} href={'#admin/institutions/'+key}>
+      {views.map(([key, label, Icon, tone]) => <a key={key} className={'dashboard-action-'+tone} href={'#admin/institutions/'+key}>
+        <span className="dashboard-action-icon"><Icon size={21} aria-hidden="true"/></span>
         <span>{label} ({rows.filter(row => belongs(row.status, key)).length})</span><ArrowUpRight size={17} aria-hidden="true"/>
       </a>)}
     </div>

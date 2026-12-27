@@ -1,4 +1,5 @@
 import {useEffect, useState, type FormEvent, type ReactNode} from 'react';
+import {ClipboardCheck, Fish, Package, ShoppingBasket, Users, Wallet, Wheat} from 'lucide-react';
 import {FarmStaffAccess, type AssignedUnit} from './farmStaffAccess';
 import {FarmStaffRoster, staffPermissions, type StaffPermission, type StaffRequest} from './farmStaffRoster';
 import {FarmExpenses} from './farmExpenses';
@@ -10,6 +11,8 @@ type Recorder = (activity: string, unit: Unit, onChange: (video: RecordedVideo|n
 type Upload = (activity: string, unit: Unit, video: RecordedVideo, cycle?: number) => Promise<number>;
 type Context = {root: string; request: StaffRequest; units: Unit[]; readOnly: boolean; recorder: Recorder; upload: Upload};
 type View = Exclude<StaffPermission, 'supervisor'>|'roster'|'review';
+const workspaceIcons = {roster: Users, review: ClipboardCheck, feeding: Wheat, production: Fish,
+  processing: ShoppingBasket, inventory: Package, finance: Wallet};
 
 export function FarmStaffWork({name, permissions, request, api, download, signOut, refresh, renderFeeding, recorder, upload, chart}: {
   name: string; permissions: StaffPermission[]; request: StaffRequest;
@@ -51,10 +54,13 @@ export function FarmStaffWork({name, permissions, request, api, download, signOu
     </div></header>
     {error && <p role="alert" className="alert">{error}</p>}
     {farm && context && <>
-      <nav className="farmactions workspace-tabs" aria-label="Staff workspace">{tabs.map(tab =>
-        <button key={tab} type="button" className="outline" aria-pressed={active === tab} onClick={() => setSelected(tab)}>
+      <nav className="farmactions workspace-tabs" aria-label="Staff workspace">{tabs.map(tab => {
+        const Icon = workspaceIcons[tab];
+        return <button key={tab} type="button" className="outline" aria-pressed={active === tab} onClick={() => setSelected(tab)}>
+          <Icon size={20} aria-hidden="true"/>
           {tab === 'roster' ? 'Staff management' : tab === 'review' ? 'Review evidence' : staffPermissions[tab]}
-        </button>)}</nav>
+        </button>;
+      })}</nav>
       {active === 'roster' && <FarmStaffRoster farmId={farm.id} request={request}/>}
       {active === 'review' && <EvidenceReview root={context.root} request={request} download={download}/>}
       {active === 'feeding' && <FarmStaffAccess farmId={null} load={request} revoke={path => api(path, {method: 'DELETE'})} renderFeedingEntry={renderFeeding}/>}

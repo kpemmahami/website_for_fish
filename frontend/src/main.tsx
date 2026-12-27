@@ -38,6 +38,9 @@ import {createRoot} from 'react-dom/client';
 import {Waves, LayoutDashboard, Fish, Wallet, Landmark, FileDown, LogOut, RefreshCw, CheckCircle2, AlertTriangle, PlusCircle, Building2, Sprout, Pencil, Archive, X, LocateFixed, Camera, RotateCcw, ChevronDown, ArrowLeft, CalendarDays, ClipboardList, Droplets, TrendingUp, Package, LifeBuoy, ShoppingBasket, Users, Settings, Eye, EyeOff} from 'lucide-react';
 import './style.css';
 import './institutionPortal.css';
+import './dashboardTheme.css';
+import {DashboardAction} from './dashboardAction';
+import {BadgeCheck, BookOpen, ChartColumn, CircleX, FileText, HandCoins, MessageSquare, ShieldCheck, UserRoundCog} from 'lucide-react';
 
 type Obj = Record<string, any>;
 type Page = 'overview'|'farms'|'units'|'production'|'finance'|'reports'|'lender'|'admin'|'sales'|'inventory'|'staff'|'settings'|'expenses'|'history'|'processing'|'collections'|'disbursements'|'assistant';
@@ -1597,11 +1600,11 @@ function App(){
   <div className="farmactions workspace-tabs" aria-label="Sales views">
    {([['sales','Sales'],['customers','Customers'],['invoices','Invoices'],['payments','Payments'],['credit','Receivables']] as const).map(([key,label])=><button className="outline" key={key} aria-pressed={salesTab===key} onClick={()=>{setSalesAction(null);setSalesTab(key)}}>{label}</button>)}
   </div>
-  {farmId&&<div className="farmactions workspace-tabs" aria-label="Sales quick actions">
-   <button className="primary" onClick={()=>startSalesAction('sale')}>{salesData?.sales.length===0?'Record Your First Sale':'Record New Sale'}</button>
-   <button className="outline" onClick={()=>startSalesAction('customer')}>{salesData?.customers.length===0?'Add Your First Customer':'Add Customer'}</button>
-   <button className="outline" onClick={()=>startSalesAction('payment')}>Record Payment</button>
-   <button className="outline" onClick={()=>{setSalesAction(null);setSalesTab('invoices')}}>View invoices</button>
+  {farmId&&<div className="dashboard-shortcuts" aria-label="Sales quick actions">
+   <DashboardAction icon={ShoppingBasket} title={salesData?.sales.length===0?'Record your first sale':'Record new sale'} onClick={()=>startSalesAction('sale')}/>
+   <DashboardAction icon={Users} tone="blue" title={salesData?.customers.length===0?'Add your first customer':'Add customer'} onClick={()=>startSalesAction('customer')}/>
+   <DashboardAction icon={Wallet} tone="amber" title="Record payment" onClick={()=>startSalesAction('payment')}/>
+   <DashboardAction icon={FileText} tone="plum" title="View invoices" onClick={()=>{setSalesAction(null);setSalesTab('invoices')}}/>
   </div>}
   {salesAction&&salesData&&<form className="farmform workspace-tabs" onSubmit={saveSalesEntry}>
    <h3>{salesAction==='customer'?(salesForm.id?'Edit customer':'Add customer'):salesAction==='sale'?'Record new sale':'Record payment'}</h3>
@@ -1709,17 +1712,24 @@ function App(){
   </form>
   <p className="footnote">SMS delivery requires Hubtel credentials configured by the operator. You can disable reminders here at any time.</p>
  </section>}
- {page==='overview'&&farmId&&<div className="workspace-tabs"><button className="primary" onClick={()=>{setPage('finance');setForm({});setSelectedLoan(null);window.scrollTo(0,0)}}>Request a Loan</button></div>}
+ {page==='overview'&&farmId&&!processorOnly&&<section className="dashboard-shortcuts dashboard-overview-actions" aria-label="Farm shortcuts">
+  <DashboardAction icon={Fish} title="Production" description="Record feeding, growth and harvests" onClick={()=>openProduction('landing')}/>
+  <DashboardAction icon={ShoppingBasket} tone="plum" title="Sales and invoices" description="Record sales and customer payments"
+    onClick={()=>{setPage('sales');setSalesTab('sales');setSalesAction(null);setForm({});window.history.replaceState(null,'',window.location.pathname+window.location.search);window.scrollTo(0,0)}}/>
+  <DashboardAction icon={TrendingUp} tone="amber" title="Farm reports" description="Review production and costs" onClick={()=>openReport(null)}/>
+  <DashboardAction icon={Landmark} tone="blue" title="Request a loan" description="Open your farm finance workspace"
+    onClick={()=>{setPage('finance');setForm({});setSelectedLoan(null);window.scrollTo(0,0)}}/>
+ </section>}
  {page==='assistant'&&(farmId&&farms.some(farm=>farm.id===farmId)
    ? <FarmAssistant key={farmId} farmId={farmId} farmName={farms.find(farm=>farm.id===farmId)?.name??'Selected farm'}
        load={json} ask={json}/>
    : <section className="panel"><p>Register a farm in My Farms to use the assistant.</p></section>)}
  {page==='overview'&&processorOnly&&<section className="panel"><h2>{processingBusiness.name}</h2><p>Manage raw fish purchases, processing batches, finished stock and customer invoices.</p>
-  <button className="primary" onClick={()=>openProcessing()}>Processing Overview</button></section>}
+  <DashboardAction icon={Package} title="Processing overview" onClick={()=>openProcessing()}/></section>}
  {page==='overview'&&!processorOnly&&<>
-  {processingBusiness?.business_type==='integrated'&&<section className="panel"><h2>Fish processing</h2><button className="outline" onClick={()=>openProcessing()}>Processing Overview</button></section>}
+  {processingBusiness?.business_type==='integrated'&&<section className="panel"><h2>Fish processing</h2><DashboardAction icon={Package} title="Processing overview" onClick={()=>openProcessing()}/></section>}
   {!farms.length&&<div className="infobox" style={{marginBottom:18}}>No farms registered under this account. <button className="outline" onClick={()=>{setPage('farms');newFarm()}}>Register your first farm</button></div>}
-  {overviewLoading&&<p role="status">Loading dashboard?</p>}
+  {overviewLoading&&<p role="status">Loading dashboard…</p>}
   {overviewError&&<div className="alert" role="alert">Some dashboard figures are unavailable. <button className="outline small" onClick={()=>void loadFarm()}>Retry</button></div>}
   <h2>Farm-wide overview</h2>
   <div className="statgrid">
@@ -1728,7 +1738,7 @@ function App(){
    <Stat label="Fish stocked" value={overviewNumber(analytics?.summary?.stocked_fish)} sub="Active cycles"/>
    <Stat label="Estimated surviving fish" value={overviewNumber(analytics?.summary?.estimated_live_fish)} sub="Record-derived estimate"/>
    <Stat label="Estimated biomass" value={`${overviewNumber(analytics?.summary?.estimated_biomass_kg)} kg`} sub="Sample-based estimate"/>
-   <Stat label="Next scheduled harvest" value={nextHarvest?.expected_harvest_on??'Not scheduled'} sub={nextHarvest?nextHarvest.unit_name+' ? '+nextHarvest.species+' ? '+nextHarvest.days_remaining+' days remaining':'Set a date in the stocking workspace'}/>
+   <Stat label="Next scheduled harvest" value={nextHarvest?.expected_harvest_on??'Not scheduled'} sub={nextHarvest?nextHarvest.unit_name+' · '+nextHarvest.species+' · '+nextHarvest.days_remaining+' days remaining':'Set a date in the stocking workspace'}/>
    <Stat label="Scheduled harvests" value={num(upcomingHarvests.length)} sub={num(overdueHarvests.length)+' past planned date'}/>
   </div>
   <div className="twocol">
@@ -1753,7 +1763,7 @@ function App(){
   {(overdueHarvests.length>0||upcomingHarvests.some(row=>row.days_remaining<=30))&&<section className="panel">
    <h2>Harvest reminders</h2>
    {[...overdueHarvests,...upcomingHarvests.filter(row=>row.days_remaining<=30)].map(row=><div className="item" key={row.cycle_id}>
-    <b>{row.farm_name} ? {row.unit_name}</b>
+    <b>{row.farm_name} · {row.unit_name}</b>
     <small>{row.days_remaining===0?'Planned harvest date is today':row.days_remaining<0?Math.abs(row.days_remaining)+' days past the planned harvest date':row.days_remaining+' days until the planned harvest date'}</small>
    </div>)}
   </section>}
@@ -2162,14 +2172,14 @@ function App(){
  {page==='admin'&&user?.is_platform_admin&&<>
  {adminView&&<a className="outline" href={adminView.startsWith('institutions/')?'#admin/institutions':adminView.startsWith('farmers/')?'#admin/farmers':adminView.startsWith('accounts/')?'#admin/accounts':'#admin'}>Back</a>}
  {!adminView&&<>
-  <section className="panel"><h2>Platform management</h2><div className="farmactions">
-   <a className="outline" href="#admin/farmers">Farmer and processor management</a>
-   <a className="outline" href="#admin/institutions">Financial institution management</a>
-   {user.is_platform_owner&&<a className="outline" href="#admin/administrators">Administrators</a>}
-   {user.is_platform_owner&&<a className="outline" href="#admin/accounts">User account management</a>}
-   {user.is_platform_owner&&<a className="outline" href="#admin/administrators/pending">Pending administrator activation</a>}
-   {user.is_platform_owner&&<a className="outline" href="#admin/sms">SMS Management</a>}
-   <a className="outline" href="#admin/security">Account security</a>
+  <section className="panel"><h2>Platform management</h2><div className="dashboard-shortcuts">
+   <DashboardAction href="#admin/farmers" icon={Sprout} title="Farmers and processors" description="Review registrations and approved accounts"/>
+   <DashboardAction href="#admin/institutions" icon={Landmark} tone="blue" title="Financial institutions" description="Review institutions and manage approvals"/>
+   {user.is_platform_owner&&<DashboardAction href="#admin/administrators" icon={Users} tone="plum" title="Administrators" description="Manage administrator access"/>}
+   {user.is_platform_owner&&<DashboardAction href="#admin/accounts" icon={UserRoundCog} tone="blue" title="User account management" description="Activate, deactivate, and review accounts"/>}
+   {user.is_platform_owner&&<DashboardAction href="#admin/administrators/pending" icon={ClipboardList} tone="amber" title="Pending administrator activation" description="Review administrators waiting for access"/>}
+   {user.is_platform_owner&&<DashboardAction href="#admin/sms" icon={MessageSquare} title="SMS management" description="Check delivery and credits"/>}
+   <DashboardAction href="#admin/security" icon={ShieldCheck} tone="plum" title="Account security" description="Manage verification and recovery options"/>
   </div></section>
   <FarmerApprovals key="dashboard-pending" load={json} revision={workspaceRefresh} canManage={user.is_platform_owner}
     approve={id=>json(`/admin/farmers/${id}/approve`,{})}/>
@@ -2191,9 +2201,9 @@ function App(){
  </section>}
  {adminView==='farmers'&&<section className="panel">
   <h2>Farmer and processor management</h2>
-  <div className="farmactions">
-   <a className="outline" href="#admin/farmers/pending">Pending approvals</a>
-   <a className="outline" href="#admin/farmers/approved">Approved accounts</a>
+  <div className="dashboard-shortcuts">
+   <DashboardAction href="#admin/farmers/pending" icon={ClipboardList} tone="amber" title="Pending approvals"/>
+   <DashboardAction href="#admin/farmers/approved" icon={CheckCircle2} title="Approved accounts"/>
   </div>
  </section>}
  {adminView==='farmers/approved'&&<FarmerApprovals key="approved" load={json} canManage={user.is_platform_owner}/>}
@@ -2275,29 +2285,29 @@ function App(){
    </section>
    {selectedInstitution?.status==='verified'&&<section className="panel institution-panel">
     <h2>Loan portfolio dashboard</h2>
-    <div className="institution-actions institution-operations">
-     <button type="button" className="primary" onClick={()=>{setForm({});setPage('disbursements')}}>Disbursements</button>
-     {canRepay&&<button type="button" className="primary" onClick={()=>{setForm({});setPage('collections')}}>Collections</button>}
+    <div className="dashboard-shortcuts institution-operations">
+     <DashboardAction icon={Wallet} tone="blue" title="Disbursements" description="Review and record loan payouts" onClick={()=>{setForm({});setPage('disbursements')}}/>
+     {canRepay&&<DashboardAction icon={HandCoins} title="Collections" description="Review repayments and deposits" onClick={()=>{setForm({});setPage('collections')}}/>}
     </div>
-    <nav className="institution-shortcuts" aria-label="Lending activities">
-     <a className="outline" href="#institution/pending">Awaiting appraisal</a>
-     <a className="outline" href="#institution/approved">Approved applications</a>
-     <a className="outline" href="#institution/rejected">Rejected applications</a>
-     <a className="outline" href="#institution/portfolio">Loan accounts</a>
+    <nav className="dashboard-shortcuts" aria-label="Lending activities">
+     <DashboardAction href="#institution/pending" icon={ClipboardList} tone="amber" title="Awaiting appraisal"/>
+     <DashboardAction href="#institution/approved" icon={BadgeCheck} title="Approved applications"/>
+     <DashboardAction href="#institution/rejected" icon={CircleX} tone="plum" title="Rejected applications"/>
+     <DashboardAction href="#institution/portfolio" icon={Landmark} tone="blue" title="Loan accounts"/>
     </nav>
     {institutionRole==='owner'&&<>
      <h3>Institution administration</h3>
-     <nav className="institution-shortcuts" aria-label="Institution administration">
-      <a className="outline" href="#institution/staff">Institution staff</a>
-      <a className="outline" href="#institution/branches">Branches</a>
-      <a className="outline" href="#institution/disbursement-approvals">Disbursement approvals</a>
-      <a className="outline" href="#institution/accounting">Chart of accounts</a>
-      <a className="outline" href="#institution/journals">Posted journals</a>
-      <a className="outline" href="#institution/trial-balance">Trial balance</a>
-      <a className="outline" href="#institution/periods">Accounting periods</a>
+     <nav className="dashboard-shortcuts" aria-label="Institution administration">
+      <DashboardAction href="#institution/staff" icon={Users} tone="plum" title="Institution staff"/>
+      <DashboardAction href="#institution/branches" icon={Building2} tone="blue" title="Branches"/>
+      <DashboardAction href="#institution/disbursement-approvals" icon={ClipboardList} tone="amber" title="Disbursement approvals"/>
+      <DashboardAction href="#institution/accounting" icon={FileText} title="Chart of accounts"/>
+      <DashboardAction href="#institution/journals" icon={BookOpen} tone="blue" title="Posted journals"/>
+      <DashboardAction href="#institution/trial-balance" icon={ChartColumn} tone="plum" title="Trial balance"/>
+      <DashboardAction href="#institution/periods" icon={CalendarDays} tone="amber" title="Accounting periods"/>
      </nav>
     </>}
-    <div className="institution-actions institution-operations"><a className="outline" href="#institution/security">Account security</a></div>
+    <div className="institution-operations"><DashboardAction icon={ShieldCheck} href="#institution/security" title="Account security"/></div>
     {portfolio?<div className="metricrows">
      <Line label="Loan accounts" value={num(portfolio?.loan_accounts??lenderLoans.length)}/>
      <Line label="Active loans" value={num(portfolio?.active_loans??lenderLoans.filter(l=>l.status==='active').length)}/>
